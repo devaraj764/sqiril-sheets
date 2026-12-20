@@ -22,7 +22,7 @@ A spreadsheet editor app for [Sqiril Copilot](https://github.com/devaraj764/Sqir
 
 **Not yet:** inserting or deleting rows and columns, new sheets, and formatting changes by the Copilot (it sets cell values and formulas); only values and formulas of the cells you edit are written back (formatting you apply in the editor is not saved to the file yet); protected ranges and ranges hidden from the AI; charts, pivot tables and pictures are kept in the file but not shown. Sheets larger than about 25,000 filled cells show only part, and files whose data is over 1.9 MB cannot be opened in the editor.
 
-**Built on:** [Univer Sheets](https://github.com/dream-num/univer) (Apache-2.0) for the editor; [sqiril-app-sdk](https://github.com/devaraj764/sqiril-app-sdk) for the folder rules, saving with undo and the link to Sqiril's window.
+**Built on:** [Univer Sheets](https://github.com/dream-num/univer) (Apache-2.0) for the editor; the shared code in `src/sdk/` (the folder rules, saving with undo, the tool server and the link to Sqiril's window), copied in from [sqiril-app-template](https://github.com/devaraj764/sqiril-app-template).
 
 ## Who does what
 
@@ -41,5 +41,5 @@ Built and tested locally; **not published**, and not on Sqiril's apps list.
 - `npm run build` makes `dist/` and `release/sheets-0.1.0.zip` (about 2.7 MB zipped, 11 MB unpacked, 7 files).
 - `npm test`: the tools and the converter. `npm run e2e`: the real Sqiril core and panel with this app in headless Chrome (needs a Sqiril checkout and Chrome).
 - It needs a Sqiril that has app screens (after v0.1.0-beta.3). Sqiril's `minSqirilVersion` check ignores pre-release tags, so `app.json` says `0.1.0-beta.4` for the record.
-- The SDK is linked from `../sqiril-app-sdk` until it is published, so there is no CI workflow yet.
-- Before publishing: a release workflow, and registering the app on the Sqiril site.
+- The shared code is copied into `src/sdk/`, so this repo builds on its own (CI and the release workflow are in `.github/workflows/`; a version tag builds, tests and publishes it).
+- Before publishing: registering the app on the Sqiril site (a maker's repos are allowed to publish there) and a tag `v0.1.0`.

@@ -10,7 +10,6 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
-    "@sqiril/app-sdk": "file:../sqiril-app-sdk",
     "@univerjs/preset-sheets-core": "^1.6.3",
     "@univerjs/presets": "^1.6.3",
     "fflate": "^0.8.4"

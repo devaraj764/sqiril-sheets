@@ -1,9 +1,9 @@
 // The Sheets screen: Univer (the spreadsheet) in Sqiril's window, plus the list of the Copilot's changes. It runs in a sandboxed frame and talks to this
-// app's tools only, through @sqiril/app-sdk/screen. It never writes a file itself: your edits go to sheet_save_edits, the Copilot's to sheet_apply.
+// app's tools only, through src/sdk/screen.js. It never writes a file itself: your edits go to sheet_save_edits, the Copilot's to sheet_apply.
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets';
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core';
 import sheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US';
-import { connect } from '@sqiril/app-sdk/screen';
+import { connect } from '../src/sdk/screen.js';
 import { toWorkbook } from './convert.js';
 
 const $ = (id) => document.getElementById(id);

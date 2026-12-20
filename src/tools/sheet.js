@@ -3,7 +3,7 @@
 // A file is changed in place (patched, so what the app does not touch stays byte for byte); the old version is kept in "Sqiril undo".
 import fs from 'node:fs';
 import path from 'node:path';
-import { allowed, changes, input, kb, resolveInside } from '@sqiril/app-sdk';
+import { allowed, changes, input, kb, resolveInside } from '../sdk/index.js';
 import { setCells } from '../office/office.js';
 import { workbook } from '../office/xlsx-view.js';
 

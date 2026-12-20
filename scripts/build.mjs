@@ -49,7 +49,7 @@ const zipName = `${app.id}-${app.version}.zip`, buf = Buffer.from(zipSync(files,
 fs.writeFileSync(path.join(REL, zipName), buf);
 const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
 const url = arg('--url') || `https://github.com/devaraj764/sqiril-sheets/releases/download/v${app.version}/${zipName}`;
-const entry = { id: app.id, name: app.name, version: app.version, description: app.description, author: app.author, license: app.license, homepage: app.homepage, minSqirilVersion: app.minSqirilVersion, icon: `data:image/svg+xml;base64,${fs.readFileSync(path.join(ROOT, app.icon)).toString('base64')}`, url, sha256, size: buf.length };
+const entry = { id: app.id, name: app.name, version: app.version, description: app.description, author: app.author, license: app.license, homepage: app.homepage, minSqirilVersion: app.minSqirilVersion, ...(app.screen?.opens?.length ? { opens: app.screen.opens } : {}), icon: `data:image/svg+xml;base64,${fs.readFileSync(path.join(ROOT, app.icon)).toString('base64')}`, url, sha256, size: buf.length };
 fs.writeFileSync(path.join(REL, 'index-entry.json'), JSON.stringify(entry, null, 2) + '\n');
 const unpacked = Object.values(files).reduce((a, b) => a + b.length, 0);
 console.log(`${app.id} ${app.version}: ${offered.length} tools, ${Object.keys(files).length} files, ${(unpacked / 1048576).toFixed(1)} MB unpacked, zip ${(buf.length / 1048576).toFixed(2)} MB, sha256 ${sha256.slice(0, 12)}…`);

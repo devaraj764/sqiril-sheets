@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sheets</title>
+<link rel="stylesheet" href="univer.css">
+<link rel="stylesheet" href="screen.css">
+</head>
+<body>
+<header class="bar">
+  <button id="back" type="button" class="quiet" aria-label="Choose another file">Files</button>
+  <h1 id="title">Sheets</h1>
+  <span id="status" class="status" role="status" aria-live="polite"></span>
+</header>
+<p id="cut" class="note" hidden></p>
+<main>
+  <section id="picker"><h2>Open a spreadsheet</h2><div id="files"></div></section>
+  <section id="book" hidden><div id="sheet"></div></section>
+  <aside id="side" hidden><h2>The Copilot's changes</h2><div id="changes"></div></aside>
+</main>
+<script src="main.js"></script>
+</body>
+</html>

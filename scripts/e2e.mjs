@@ -1,0 +1,95 @@
+// End to end: the real Sqiril core and panel with the built Sheets app, in headless Chrome. Not part of `npm test` (it needs a Sqiril checkout and Chrome):
+//   npm run build && npm run e2e          SQIRIL_REPO=<path of the Sqiril Copilot repo, built: npm run build there>  CHROME=<path of Chrome>
+// It opens the app from the Apps page, edits a cell by hand, has the Copilot's tool change the file, then keeps and undoes changes, and checks the sandbox.
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+const HERE = path.dirname(new URL(import.meta.url).pathname), SHEETS = path.resolve(HERE, '..'), SQIRIL = path.resolve(process.env.SQIRIL_REPO || path.join(SHEETS, '..', 'SqirilCopilot'));
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-home-')); process.env.HOME = home; process.env.USERPROFILE = home;
+fs.mkdirSync(path.join(home, 'Documents'));
+await import(`${SQIRIL}/test/helpers.mjs`);
+const { start, loadToken } = await import(`${SQIRIL}/packages/core/server.js`);
+const apps = await import(`${SQIRIL}/packages/core/lib/sites/apps.js`);
+const mcp = await import(`${SQIRIL}/packages/core/lib/sites/mcp-servers.js`);
+const { makeXlsx } = await import(`${SHEETS}/src/office/office.js`);
+const settings = await import(`${SQIRIL}/packages/core/lib/base/settings.js`); await settings.save({ onboarded: true });
+const puppeteer = (await import('puppeteer-core')).default;
+const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'sheets-e2e-')); console.log('screenshots in', OUT);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const results = []; const ok = (n, c, extra = '') => { results.push([c ? 'PASS' : 'FAIL', n, extra]); console.log(c ? 'PASS' : 'FAIL', n, extra); };
+
+const docs = fs.realpathSync(path.join(home, 'Documents'));
+const xlsx = path.join(docs, 'budget.xlsx');
+fs.writeFileSync(xlsx, makeXlsx('--- Sheet: Budget ---\nItem,Cost\nRent,1000\nFood,300\n--- Sheet: Notes ---\nhello,world\n'));
+const original = fs.readFileSync(xlsx);
+
+const port = 19300 + Math.floor(Math.random() * 300);
+const s = await start({ port, log: () => {} }); const token = loadToken();
+const inst = await apps.install({ folder: `${SHEETS}/dist` }, { folders: [docs] });
+ok('Sheets installs from its built folder', !!inst, JSON.stringify(inst.notes || []));
+const row = apps.list().find((a) => a.id === 'sheets');
+ok('it is on and lists a screen', row?.on === true && row.screen?.opens?.includes('.xlsx'), JSON.stringify(row?.screen));
+const call = (tool, args) => mcp.callDirect('app-sheets', tool, args).then((r) => r.text);
+
+const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu', '--window-size=1400,900'], defaultViewport: { width: 1400, height: 900 }, userDataDir: path.join(OUT, 'prof') });
+const page = await browser.newPage();
+const errors = []; page.on('pageerror', (e) => errors.push(String(e).slice(0, 200))); page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text().slice(0, 200)); });
+try {
+  const code = (await (await fetch(`http://127.0.0.1:${port}/launch`, { method: 'POST', headers: { authorization: `Bearer ${token}` } })).json()).code;
+  await page.goto(`http://127.0.0.1:${port}/apps?code=${code}`, { waitUntil: 'networkidle0', timeout: 30000 });
+  await page.waitForFunction(() => document.body.innerText.includes('Sheets'), { timeout: 15000 });
+  await page.evaluate(() => { const t = [...document.querySelectorAll('button,a,[role=button]')].find((e) => /^\s*Sheets\b/.test(e.innerText) || e.innerText.trim().startsWith('Sheets')); t?.click(); });
+  await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Open'), { timeout: 15000 });
+  ok('the Apps page shows an Open button for Sheets', true);
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Open').click());
+  await page.waitForSelector('iframe[title="Sheets"]', { timeout: 15000 });
+  const frameEl = await page.$('iframe[title="Sheets"]'); const sandbox = await page.evaluate((e) => e.getAttribute('sandbox'), frameEl);
+  ok('the screen is in a sandboxed frame', sandbox === 'allow-scripts', sandbox);
+  const frame = await frameEl.contentFrame();
+  await frame.waitForSelector('.file', { timeout: 20000 });
+  const listed = await frame.$$eval('.file b', (n) => n.map((x) => x.textContent));
+  ok('the file list shows the Excel file', listed.includes('budget.xlsx'), JSON.stringify(listed));
+  await frame.click('.file');
+  await frame.waitForSelector('canvas', { timeout: 30000 });
+  await sleep(2500);
+  ok('the editor opens the file', (await frame.$eval('#title', (e) => e.textContent)) === 'budget.xlsx');
+  await page.screenshot({ path: path.join(OUT, '1-opened.png') });
+
+  // you edit: click a cell and type
+  const box = await (await frame.$('#sheet canvas')).boundingBox();
+  await page.mouse.click(box.x + 150, box.y + 70); await sleep(300);
+  await page.keyboard.type('E2E-edit'); await page.keyboard.press('Enter');
+  await sleep(2800);
+  const after = await call('sheet_read', { path: xlsx });
+  ok('your typed edit is saved into the file', /E2E-edit/.test(after), after.split('\n').filter((l) => /E2E/.test(l)).join(' | '));
+  ok('the status says Saved', /Saved/.test(await frame.$eval('#status', (e) => e.textContent)), await frame.$eval('#status', (e) => e.textContent));
+  await page.screenshot({ path: path.join(OUT, '2-edited.png') });
+  const afterEdit = fs.readFileSync(xlsx);
+
+  // the Copilot edits: a change appears with Keep and Undo
+  await call('sheet_apply', { path: xlsx, label: 'raise rent', edits: [{ sheet: 'Budget', ref: 'B2', value: '1200' }, { sheet: 'Budget', ref: 'B4', value: '=B2+B3' }] });
+  await frame.waitForFunction(() => document.querySelector('#changes .turn'), { timeout: 12000 });
+  const turnText = await frame.$eval('#changes', (e) => e.innerText);
+  ok('the Copilot\'s change shows with its label and cells', /raise rent/.test(turnText) && /Budget!B2: 1000 → 1200/.test(turnText) && /Budget!B4/.test(turnText), turnText.replace(/\n/g, ' | ').slice(0, 200));
+  await sleep(500); await page.screenshot({ path: path.join(OUT, '3-copilot.png') });
+  await frame.evaluate(() => [...document.querySelectorAll('#changes button')].find((b) => b.textContent === 'Undo').click());
+  await frame.waitForFunction(() => !document.querySelector('#changes .turn'), { timeout: 12000 });
+  ok('Undo puts the file back as it was after your edit', Buffer.compare(fs.readFileSync(xlsx), afterEdit) === 0);
+  await call('sheet_apply', { path: xlsx, edits: [{ sheet: 'Notes', ref: 'A1', value: 'kept' }] });
+  await frame.waitForFunction(() => document.querySelector('#changes .turn'), { timeout: 12000 });
+  await frame.evaluate(() => [...document.querySelectorAll('#changes button')].find((b) => b.textContent === 'Keep').click());
+  await frame.waitForFunction(() => !document.querySelector('#changes .turn'), { timeout: 12000 });
+  ok('Keep makes it final', /Notes!A1: kept/.test(await call('sheet_read', { path: xlsx, sheet: 'Notes' })));
+
+  // the window and the sandbox
+  const blocked = await frame.evaluate(async () => { try { await fetch('https://example.com/', { mode: 'no-cors' }); return false; } catch { return true; } });
+  ok('the frame cannot reach the network', blocked);
+  const cookie = await frame.evaluate(() => { try { return document.cookie; } catch (e) { return 'blocked: ' + e.name; } });
+  ok('the frame cannot see the panel\'s sign-in cookie', cookie === '' || /blocked/.test(cookie), cookie);
+  const parentAccess = await frame.evaluate(() => { try { return typeof window.parent.document.body; } catch (e) { return 'blocked'; } });
+  ok('the frame cannot read the panel page', parentAccess === 'blocked', parentAccess);
+  await frame.click('#back'); await frame.waitForSelector('.file', { timeout: 10000 });
+  ok('Files goes back to the list', true);
+} catch (e) { ok('the run finished without an exception', false, String(e.stack || e).slice(0, 400)); await page.screenshot({ path: path.join(OUT, 'fail.png') }).catch(() => {}); }
+const real = errors.filter((x) => !x.includes('example.com')); ok('no page errors (the blocked network probe is expected)', real.length === 0, real.slice(0, 3).join(' || '));
+await browser.close(); s.close(); await mcp.closeAll();
+const failed = results.filter((r) => r[0] === 'FAIL').length; console.log(`\n${results.length - failed} passed, ${failed} failed`);
+fs.rmSync(home, { recursive: true, force: true }); process.exit(failed ? 1 : 0);

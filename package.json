@@ -1,11 +1,28 @@
 {
   "name": "sqiril-sheets",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "A spreadsheet editor app for [Sqiril Copilot](https://github.com/devaraj764/SqirilCopilot): open an Excel file in Sqiril, edit it yourself, and watch the Copilot change cells, formulas and sheets live",
   "type": "module",
   "license": "MIT",
   "engines": {
     "node": ">=24"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@sqiril/app-sdk": "file:../sqiril-app-sdk",
+    "@univerjs/preset-sheets-core": "^1.6.3",
+    "@univerjs/presets": "^1.6.3",
+    "fflate": "^0.8.4"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^24.43.1",
+    "rolldown": "^1.5.1"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "check": "npm run build && npm test",
+    "e2e": "node scripts/e2e.mjs"
   }
 }

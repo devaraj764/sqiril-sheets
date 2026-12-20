@@ -1,0 +1,74 @@
+{
+  "id": "sheets",
+  "name": "Sheets",
+  "version": "0.1.0",
+  "description": "Open Excel files in Sqiril, edit them yourself, and watch the Copilot change cells live, with Keep and Undo for each change.",
+  "about": "A spreadsheet editor in Sqiril's window. The Copilot reads and changes cells and formulas in .xlsx and .xlsm files in the folders you choose; you see its changes highlighted with the old and new value, and Keep or Undo each one. Files are changed in place, cells keep their look, and every change can be undone from a \"Sqiril undo\" folder (the last 20 changes). Charts, pivot tables and pictures in a file are kept but not shown or edited here.",
+  "author": "Sqiril",
+  "homepage": "https://github.com/devaraj764/sqiril-sheets",
+  "license": "MIT",
+  "icon": "icon.svg",
+  "minSqirilVersion": "0.1.0-beta.4",
+  "run": {
+    "command": "node",
+    "args": [
+      "src/server.js"
+    ]
+  },
+  "folders": true,
+  "screen": {
+    "dir": "ui",
+    "entry": "index.html",
+    "opens": [
+      ".xlsx",
+      ".xlsm"
+    ]
+  },
+  "tools": [
+    {
+      "name": "sheets_list",
+      "does": "List the Excel files in the folders you allowed, newest first",
+      "changes": false
+    },
+    {
+      "name": "sheet_load",
+      "does": "Load a whole workbook for the editor screen (cells, formulas, formats, styles)",
+      "changes": false
+    },
+    {
+      "name": "sheet_version",
+      "does": "When a file last changed, so the editor notices the Copilot's changes",
+      "changes": false
+    },
+    {
+      "name": "sheet_read",
+      "does": "Read the cells of an Excel file, with formulas, optionally one sheet or a range",
+      "changes": false
+    },
+    {
+      "name": "sheet_apply",
+      "does": "Change cells in an Excel file in place; the change can be undone",
+      "changes": true
+    },
+    {
+      "name": "sheet_save_edits",
+      "does": "Save the cells you typed in the editor",
+      "changes": true
+    },
+    {
+      "name": "sheet_changes",
+      "does": "List the Copilot's changes you have not kept or undone, with the cells and their old and new values",
+      "changes": false
+    },
+    {
+      "name": "sheet_undo",
+      "does": "Undo one of the Copilot's changes: the file goes back as it was",
+      "changes": true
+    },
+    {
+      "name": "sheet_keep",
+      "does": "Accept one of the Copilot's changes so it stays",
+      "changes": true
+    }
+  ]
+}

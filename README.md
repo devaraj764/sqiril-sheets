@@ -2,23 +2,27 @@
 
 A spreadsheet editor app for [Sqiril Copilot](https://github.com/devaraj764/SqirilCopilot): open an Excel file in Sqiril, edit it yourself, and watch the Copilot change cells, formulas and sheets live.
 
-## What it will do
+## What it does
 
-**Files:** `.xlsx` and `.xlsm`. `.xls`, `.ods`, `.numbers` and `.csv` open as an editable `.xlsx` copy; the original is never changed.
+**Files:** `.xlsx` and `.xlsm`. (`.xls`, `.ods`, `.numbers` and `.csv` are not opened here yet: File tools reads them.)
 
-**Tools for the Copilot** (planned, names may change):
+**Tools for the Copilot** (9; the first five are the ones it uses):
 
-- `sheet_read`: the cells, values and formulas of a range, with stable cell addresses
-- `sheet_apply`: a list of operations (set values or formulas, insert or delete rows and columns, format, add or rename sheets) applied as one undoable change
-- `sheet_check`: formulas that fail, and cells the change touched
+- `sheet_read`: the cells, values and formulas of a sheet or a range (`Sheet!A1: shown value   = formula`)
+- `sheet_apply`: set cells (numbers, text, formulas, or clear); the file is changed in place, patched so everything else in it stays byte for byte, and cells keep their look
+- `sheet_changes`: the Copilot's changes you have not kept or undone, with each cell's value before and after
+- `sheet_undo`, `sheet_keep`: undo or accept one change
+- For the screen: `sheets_list`, `sheet_load`, `sheet_version`, `sheet_save_edits`
 
 **Your control:**
 
-- Cells the Copilot changed are highlighted, with the old and new value
-- **Keep** or **Undo** for each Copilot turn, or for single cells
-- Protected ranges and sheets the Copilot may not change, and ranges hidden from the AI
+- Open a file from Sqiril's Apps page (Open) and edit it by hand: typing, formulas, formatting and the rest of Univer's editor. Your cell edits are saved a second after you stop.
+- When the Copilot changes the file, the screen notices within a couple of seconds, reloads, **highlights the cells it changed** and lists them with the old and new value; **Keep** or **Undo** each change. Undo refuses (and offers "Undo anyway") if you edited the file after that change.
+- The old versions live in a "Sqiril undo" folder at the top of the folder you allowed: the last 20 changes, at most 500 MB.
 
-**Built on:** [Univer Sheets](https://github.com/dream-num/univer) (Apache-2.0) for the editor; Sqiril's own patch-saving `.xlsx` code so untouched parts of the file stay byte for byte. Charts and pivot tables are in Univer's paid edition and are not planned at first.
+**Not yet:** inserting or deleting rows and columns, new sheets, and formatting changes by the Copilot (it sets cell values and formulas); only values and formulas of the cells you edit are written back (formatting you apply in the editor is not saved to the file yet); protected ranges and ranges hidden from the AI; charts, pivot tables and pictures are kept in the file but not shown. Sheets larger than about 25,000 filled cells show only part, and files whose data is over 1.9 MB cannot be opened in the editor.
+
+**Built on:** [Univer Sheets](https://github.com/dream-num/univer) (Apache-2.0) for the editor; [sqiril-app-sdk](https://github.com/devaraj764/sqiril-app-sdk) for the folder rules, saving with undo and the link to Sqiril's window.
 
 ## Who does what
 
@@ -32,13 +36,10 @@ Editing tools that File tools has today for these files (`xlsx_set_cells`) move 
 
 ## Status
 
-Planned. Nothing here is installable yet, and the app is not on Sqiril's apps list.
+Built and tested locally; **not published**, and not on Sqiril's apps list.
 
-It needs two things first:
-
-1. **App screens in Sqiril Copilot**, so an app can show its editor in Sqiril's window (in a sandboxed frame) and its tools can act on the open document.
-2. **[sqiril-app-sdk](https://github.com/devaraj764/sqiril-app-sdk)**, the shared code every Sqiril app uses: the folder rules, safe saving, a snapshot and undo for every Copilot turn, and the link between the editor screen and the Copilot.
-
-## Licence
-
-MIT, unless a part it is built on needs otherwise; that will be decided before the first release.
+- `npm run build` makes `dist/` and `release/sheets-0.1.0.zip` (about 2.7 MB zipped, 11 MB unpacked, 7 files).
+- `npm test`: the tools and the converter. `npm run e2e`: the real Sqiril core and panel with this app in headless Chrome (needs a Sqiril checkout and Chrome).
+- It needs a Sqiril that has app screens (after v0.1.0-beta.3). Sqiril's `minSqirilVersion` check ignores pre-release tags, so `app.json` says `0.1.0-beta.4` for the record.
+- The SDK is linked from `../sqiril-app-sdk` until it is published, so there is no CI workflow yet.
+- Before publishing: a release workflow, and registering the app on the Sqiril site.

@@ -1,0 +1,149 @@
+// The Sheets screen: Univer (the spreadsheet) in Sqiril's window, plus the list of the Copilot's changes. It runs in a sandboxed frame and talks to this
+// app's tools only, through @sqiril/app-sdk/screen. It never writes a file itself: your edits go to sheet_save_edits, the Copilot's to sheet_apply.
+import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets';
+import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core';
+import sheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US';
+import { connect } from '@sqiril/app-sdk/screen';
+import { toWorkbook } from './convert.js';
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); for (const k of kids) e.append(k); return e; };
+const POLL_MS = 2000, SAVE_MS = 1000;
+
+const state = { sqiril: null, file: null, mtime: 0, baseline: new Map(), dirty: new Map(), saving: false, unit: null, names: new Map(), turns: [], busy: false };
+let univer, saveTimer, suppress = false;
+
+const say = (text, bad = false) => { const s = $('status'); s.textContent = text; s.className = bad ? 'status bad' : 'status'; };
+const call = (tool, args) => state.sqiril.call(tool, args);
+const callJson = (tool, args) => state.sqiril.callJson(tool, args);
+const refOf = (c, r) => { let s = ''; for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return `${s}${r + 1}`; };
+
+// ---- the file list ---------------------------------------------------------------------------------------------------------------------
+async function showList() {
+  state.file = null; stopWatching(); if (state.unit) { univer.univerAPI.disposeUnit(state.unit); state.unit = null; }
+  $('book').hidden = true; $('side').hidden = true; $('picker').hidden = false; $('title').textContent = 'Sheets'; say('');
+  const box = $('files'); box.replaceChildren(el('p', { className: 'muted', textContent: 'Looking for Excel files…' }));
+  try {
+    const { files, more } = await callJson('sheets_list', {});
+    if (!files.length) { box.replaceChildren(el('p', { className: 'muted', textContent: 'No Excel files (.xlsx or .xlsm) in the folders you chose for this app. Add a folder on the Apps page.' })); return; }
+    box.replaceChildren(...files.map((f) => {
+      const b = el('button', { type: 'button', className: 'file' }, el('b', { textContent: f.name }), el('span', { className: 'muted', textContent: `${f.path.replace(f.name, '')} · ${new Date(f.modified).toLocaleString()}` }));
+      b.onclick = () => openFile(f.path); return b;
+    }), ...(more ? [el('p', { className: 'muted', textContent: 'There are more files than this; showing the newest.' })] : []));
+  } catch (e) { box.replaceChildren(el('p', { className: 'bad', textContent: String(e.message || e) })); }
+}
+
+// ---- the workbook ------------------------------------------------------------------------------------------------------------------------
+function heldOf(cell) { return cell[4] ? `=${cell[4]}` : cell[5] === undefined || cell[5] === null ? '' : String(cell[5]); }
+
+async function render(load, highlights, activeName) {
+  suppress = true;
+  try {
+    if (state.unit) univer.univerAPI.disposeUnit(state.unit);
+    const { data, names } = toWorkbook(load, highlights, activeName);
+    state.names = names; state.unit = data.id;
+    univer.univerAPI.createWorkbook(data);
+    state.baseline = new Map();
+    for (const s of load.sheets) for (const [ri, , row] of s.rows) for (const c of row) state.baseline.set(`${s.name}!${refOf(c[0], ri)}`, heldOf(c));
+  } finally { setTimeout(() => { suppress = false; }, 50); }
+  const cut = load.sheets.filter((s) => s.cut).map((s) => s.name);
+  $('cut').textContent = cut.length ? `Only the first rows and columns of ${cut.join(', ')} are shown. Your edits are still saved cell by cell.` : '';
+  $('cut').hidden = !cut.length;
+}
+
+async function loadFile(path, { keepSheet = true } = {}) {
+  const load = await callJson('sheet_load', { path });
+  const { turns } = await callJson('sheet_changes', { path });
+  state.turns = turns; state.mtime = load.mtimeMs; state.file = { path: load.path, name: load.name };
+  const highlights = new Set(turns.flatMap((t) => t.cells.map((c) => `${c.sheet}!${c.ref}`)));
+  const active = keepSheet ? univer.univerAPI.getActiveWorkbook?.()?.getActiveSheet?.()?.getSheetName?.() : undefined;
+  await render(load, highlights, active);
+  renderChanges();
+}
+
+async function openFile(path) {
+  $('picker').hidden = true; $('book').hidden = false; $('side').hidden = false; say('Opening…');
+  try { await loadFile(path, { keepSheet: false }); $('title').textContent = state.file.name; say('Saved'); startWatching(); }
+  catch (e) { say(String(e.message || e), true); showList(); }
+}
+
+// ---- your edits: captured as Univer applies them, saved a moment after you stop -----------------------------------------------------------
+function captureEdit(e) {
+  // Not an edit of yours: a formula's calculated result that Univer writes back into the cell (it would replace the formula with its number), or a change of look.
+  if (suppress || e.id !== 'sheet.mutation.set-range-values' || !e.params?.cellValue || e.options?.onlyLocal || e.options?.fromFormula) return;
+  const sheet = state.names.get(e.params.subUnitId);
+  if (!sheet) return;
+  for (const [r, row] of Object.entries(e.params.cellValue)) for (const [c, cell] of Object.entries(row || {})) {
+    if (!cell || !('v' in cell || 'f' in cell)) continue; // a change of look only (a highlight): nothing to save
+    const f = typeof cell.f === 'string' && cell.f.startsWith('=') ? cell.f : null;
+    const value = f ?? (cell.v === undefined || cell.v === null ? '' : String(cell.v));
+    const key = `${sheet}!${refOf(Number(c), Number(r))}`;
+    if ((state.baseline.get(key) ?? '') === value) state.dirty.delete(key); else state.dirty.set(key, { sheet, ref: key.split('!')[1], value });
+  }
+  say(state.dirty.size ? 'Editing…' : 'Saved'); clearTimeout(saveTimer); if (state.dirty.size) saveTimer = setTimeout(save, SAVE_MS);
+}
+
+async function save() {
+  if (state.saving || !state.dirty.size || !state.file) return;
+  state.saving = true; const sent = [...state.dirty.entries()];
+  say('Saving…');
+  try {
+    for (let i = 0; i < sent.length; i += 500) await call('sheet_save_edits', { path: state.file.path, edits: sent.slice(i, i + 500).map(([, v]) => v) });
+    for (const [k, v] of sent) { state.baseline.set(k, v.value); if (state.dirty.get(k)?.value === v.value) state.dirty.delete(k); }
+    state.mtime = (await callJson('sheet_version', { path: state.file.path })).mtimeMs;
+    say(state.dirty.size ? 'Editing…' : 'Saved');
+  } catch (e) { say(`Not saved: ${String(e.message || e)}`, true); }
+  finally { state.saving = false; if (state.dirty.size) { clearTimeout(saveTimer); saveTimer = setTimeout(save, 3000); } }
+}
+
+// ---- the Copilot's changes: noticed by looking at the file's time every few seconds -----------------------------------------------------------
+let poll;
+const stopWatching = () => { clearInterval(poll); poll = null; };
+function startWatching() {
+  stopWatching();
+  poll = setInterval(async () => {
+    if (document.hidden || !state.file || state.saving || state.dirty.size || state.busy) return;
+    try {
+      const v = await callJson('sheet_version', { path: state.file.path });
+      if (v.mtimeMs === state.mtime) return;
+      state.busy = true; say('The Copilot changed this file…');
+      await loadFile(state.file.path); say('Updated');
+    } catch (e) { say(String(e.message || e), true); } finally { state.busy = false; }
+  }, POLL_MS);
+}
+
+function renderChanges() {
+  const box = $('changes');
+  if (!state.turns.length) { box.replaceChildren(el('p', { className: 'muted', textContent: 'No changes from the Copilot waiting for you. When it changes this file they appear here, highlighted in the sheet, and you keep or undo each one.' })); return; }
+  box.replaceChildren(...state.turns.map((t) => {
+    const card = el('section', { className: 'turn' });
+    card.append(el('h3', { textContent: t.label || 'A change by the Copilot' }), el('p', { className: 'muted', textContent: `${new Date(t.at).toLocaleTimeString()} · ${t.cells.length + t.moreCells} ${t.cells.length + t.moreCells === 1 ? 'cell' : 'cells'}` }));
+    const ul = el('ul'); for (const c of t.cells.slice(0, 8)) ul.append(el('li', { textContent: `${c.sheet}!${c.ref}: ${c.before || '(empty)'} → ${c.after || '(empty)'}` }));
+    if (t.cells.length > 8 || t.moreCells) ul.append(el('li', { className: 'muted', textContent: `and ${t.cells.length - 8 + t.moreCells} more` }));
+    const msg = el('p', { className: 'bad' }); msg.hidden = true;
+    const act = async (tool, force) => {
+      state.busy = true; msg.hidden = true;
+      try { await call(tool, { path: state.file.path, change: t.id, ...(force ? { force: true } : {}) }); await loadFile(state.file.path); say(tool === 'sheet_keep' ? 'Kept' : 'Undone'); }
+      catch (e) {
+        const text = String(e.message || e); msg.hidden = false;
+        if (/changed after/.test(text)) { msg.textContent = 'You changed the file after this, so undoing it would lose those edits.'; const b = el('button', { type: 'button', textContent: 'Undo anyway' }); b.onclick = () => act('sheet_undo', true); msg.append(' ', b); } else msg.textContent = text;
+      } finally { state.busy = false; }
+    };
+    const keep = el('button', { type: 'button', textContent: 'Keep' }), undo = el('button', { type: 'button', className: 'quiet', textContent: 'Undo' });
+    keep.onclick = () => act('sheet_keep'); undo.onclick = () => act('sheet_undo');
+    card.append(ul, el('div', { className: 'row' }, keep, undo), msg); return card;
+  }));
+}
+
+// ---- start ---------------------------------------------------------------------------------------------------------------------------------
+async function main() {
+  try { state.sqiril = await connect(); } catch (e) { document.body.textContent = String(e.message || e); return; }
+  document.documentElement.classList.toggle('dark', state.sqiril.dark);
+  univer = createUniver({ locale: LocaleType.EN_US, locales: { [LocaleType.EN_US]: mergeLocales(sheetsCoreEnUS) }, darkMode: state.sqiril.dark, presets: [UniverSheetsCorePreset({ container: 'sheet', header: true, toolbar: true, footer: true })] });
+  univer.univerAPI.addEvent(univer.univerAPI.Event.CommandExecuted, captureEdit);
+  $('back').onclick = async () => { clearTimeout(saveTimer); await save(); showList(); };
+  window.addEventListener('beforeunload', () => { if (state.dirty.size) save(); });
+  if (new URLSearchParams(location.search).has('test')) window.__sheets = { state, univer, save, loadFile, openFile };
+  showList();
+}
+main();

@@ -45,6 +45,20 @@ try {
   await page.evaluate(() => { const t = [...document.querySelectorAll('button,a,[role=button]')].find((e) => /^\s*Sheets\b/.test(e.innerText) || e.innerText.trim().startsWith('Sheets')); t?.click(); });
   await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Open'), { timeout: 15000 });
   ok('the Apps page shows an Open button for Sheets', true);
+  // the permissions table: a row per tool with Always allow / Ask every time, defaults by what each tool does, and a click saves
+  const tbl = await page.evaluate(() => { const t = document.querySelector('[role=table][aria-label^="What this app can do"]'); return t ? { rows: t.querySelectorAll('[role=row]').length, radios: t.querySelectorAll('input[type=radio]').length, checked: [...t.querySelectorAll('input[type=radio]:checked')].map((r) => r.getAttribute('aria-label')) } : null; });
+  const have = apps.list().find((a) => a.id === 'sheets').tools;
+  ok('the app page has a permissions table with a row for every tool and two choices each', !!tbl && tbl.rows === have.length + 1 && tbl.radios === 2 * (have.length + 1), JSON.stringify(tbl && { rows: tbl.rows, radios: tbl.radios }));
+  ok('read-only tools start as Always allow and tools that change files as Ask every time', have.every((t) => t.access === (t.changes ? 'ask' : 'always')) && have.some((t) => t.changes) && have.some((t) => !t.changes), JSON.stringify(have.map((t) => [t.name, t.access])));
+  await page.screenshot({ path: path.join(OUT, '1b-permissions.png') });
+  await page.evaluate(() => document.querySelector('[role=table][aria-label^="What this app can do"] input[aria-label="Ask every time for every tool"]').click());
+  await page.waitForFunction(() => document.querySelectorAll('[role=table][aria-label^="What this app can do"] input[type=radio]:checked[aria-label$="ask every time"]').length >= 2, { timeout: 10000 });
+  ok('Ask every time for all tools is saved at once', apps.list().find((a) => a.id === 'sheets').tools.every((t) => t.access === 'ask'));
+  const one = have.find((t) => !t.changes);
+  await page.evaluate((label) => [...document.querySelectorAll('input[type=radio]')].find((r) => r.getAttribute('aria-label') === `${label}: always allow`).click(), one.does);
+  await sleep(600);
+  ok('one tool can be set back to Always allow on its own', apps.list().find((a) => a.id === 'sheets').tools.find((t) => t.name === one.name).access === 'always' && apps.list().find((a) => a.id === 'sheets').tools.filter((t) => t.access === 'always').length === 1);
+  apps.setAccess('sheets', Object.fromEntries(have.map((t) => [t.name, t.changes ? 'ask' : 'always']))); // back to what it starts as
   await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Open').click());
   await page.waitForSelector('iframe[title="Sheets"]', { timeout: 15000 });
   const frameEl = await page.$('iframe[title="Sheets"]'); const sandbox = await page.evaluate((e) => e.getAttribute('sandbox'), frameEl);

@@ -3,6 +3,8 @@
 // It opens the app from the Apps page, edits a cell by hand, has the Copilot's tool change the file, then keeps and undoes changes, and checks the sandbox.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 const HERE = path.dirname(new URL(import.meta.url).pathname), SHEETS = path.resolve(HERE, '..'), SQIRIL = path.resolve(process.env.SQIRIL_REPO || path.join(SHEETS, '..', 'SqirilCopilot'));
+// The app needs a newer Sqiril than the last release (minSqirilVersion), and a checkout of Sqiril that has the screens still says the last release's version: say it stands for the one the app needs.
+process.env.SQIRIL_VERSION ??= JSON.parse(fs.readFileSync(path.join(SHEETS, 'app.json'), 'utf8')).minSqirilVersion;
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-home-')); process.env.HOME = home; process.env.USERPROFILE = home;
 fs.mkdirSync(path.join(home, 'Documents'));
 await import(`${SQIRIL}/test/helpers.mjs`);

@@ -10,7 +10,7 @@ const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); for (const k of kids) e.append(k); return e; };
 const POLL_MS = 2000, SAVE_MS = 1000;
 
-const state = { sqiril: null, file: null, mtime: 0, baseline: new Map(), dirty: new Map(), saving: false, unit: null, names: new Map(), turns: [], busy: false };
+const state = { sqiril: null, file: null, mtime: 0, baseline: new Map(), dirty: new Map(), layout: new Map(), saving: false, unit: null, names: new Map(), turns: [], busy: false };
 let univer, saveTimer, suppress = false;
 
 const say = (text, bad = false) => { const s = $('status'); s.textContent = text; s.className = bad ? 'status bad' : 'status'; };
@@ -62,13 +62,30 @@ async function loadFile(path, { keepSheet = true } = {}) {
 }
 
 async function openFile(path) {
+  state.layout.clear();
   $('picker').hidden = true; $('book').hidden = false; $('side').hidden = false; say('Opening…');
   try { await loadFile(path, { keepSheet: false }); $('title').textContent = state.file.name; say('Saved'); startWatching(); }
   catch (e) { say(String(e.message || e), true); showList(); }
 }
 
 // ---- your edits: captured as Univer applies them, saved a moment after you stop -----------------------------------------------------------
+const SIZE_MUTATIONS = { 'sheet.mutation.set-worksheet-col-width': 'col', 'sheet.mutation.set-worksheet-row-height': 'row' };
+const SIZE_MAX = 200; // sizes saved from one drag (selecting every column and resizing them would be thousands; the rest keep what they had)
+/** You dragged a column or row border (or used the menu): remember the new sizes, read back from the sheet so they are what you see. */
+function captureSize(e, kind) {
+  const sheet = state.names.get(e.params?.subUnitId);
+  const ws = sheet && (univer.univerAPI.getActiveWorkbook?.()?.getSheetBySheetId?.(e.params.subUnitId) ?? univer.univerAPI.getActiveWorkbook?.()?.getActiveSheet?.());
+  if (!ws) return;
+  let n = 0;
+  for (const r of e.params.ranges || []) {
+    const lo = kind === 'col' ? r.startColumn : r.startRow, hi = kind === 'col' ? r.endColumn : r.endRow;
+    for (let i = lo; i <= hi && n < SIZE_MAX; i++, n++) state.layout.set(`${sheet}!${kind}${i}`, { sheet, [kind]: i, size: Math.round(kind === 'col' ? ws.getColumnWidth(i) : ws.getRowHeight(i)) });
+  }
+  say('Editing…'); clearTimeout(saveTimer); saveTimer = setTimeout(save, SAVE_MS);
+}
+
 function captureEdit(e) {
+  if (!suppress && SIZE_MUTATIONS[e.id] && !e.options?.onlyLocal) return captureSize(e, SIZE_MUTATIONS[e.id]);
   // Not an edit of yours: a formula's calculated result that Univer writes back into the cell (it would replace the formula with its number), or a change of look.
   if (suppress || e.id !== 'sheet.mutation.set-range-values' || !e.params?.cellValue || e.options?.onlyLocal || e.options?.fromFormula) return;
   const sheet = state.names.get(e.params.subUnitId);
@@ -84,16 +101,18 @@ function captureEdit(e) {
 }
 
 async function save() {
-  if (state.saving || !state.dirty.size || !state.file) return;
-  state.saving = true; const sent = [...state.dirty.entries()];
+  if (state.saving || !(state.dirty.size || state.layout.size) || !state.file) return;
+  state.saving = true; const sent = [...state.dirty.entries()], sizes = [...state.layout.entries()];
   say('Saving…');
   try {
     for (let i = 0; i < sent.length; i += 500) await call('sheet_save_edits', { path: state.file.path, edits: sent.slice(i, i + 500).map(([, v]) => v) });
     for (const [k, v] of sent) { state.baseline.set(k, v.value); if (state.dirty.get(k)?.value === v.value) state.dirty.delete(k); }
+    for (let i = 0; i < sizes.length; i += 500) await call('sheet_save_layout', { path: state.file.path, edits: sizes.slice(i, i + 500).map(([, v]) => v) });
+    for (const [k, v] of sizes) if (state.layout.get(k)?.size === v.size) state.layout.delete(k);
     state.mtime = (await callJson('sheet_version', { path: state.file.path })).mtimeMs;
-    say(state.dirty.size ? 'Editing…' : 'Saved');
+    say(state.dirty.size || state.layout.size ? 'Editing…' : 'Saved');
   } catch (e) { say(`Not saved: ${String(e.message || e)}`, true); }
-  finally { state.saving = false; if (state.dirty.size) { clearTimeout(saveTimer); saveTimer = setTimeout(save, 3000); } }
+  finally { state.saving = false; if (state.dirty.size || state.layout.size) { clearTimeout(saveTimer); saveTimer = setTimeout(save, 3000); } }
 }
 
 // ---- the Copilot's changes: noticed by looking at the file's time every few seconds -----------------------------------------------------------
@@ -102,7 +121,7 @@ const stopWatching = () => { clearInterval(poll); poll = null; };
 function startWatching() {
   stopWatching();
   poll = setInterval(async () => {
-    if (document.hidden || !state.file || state.saving || state.dirty.size || state.busy) return;
+    if (document.hidden || !state.file || state.saving || state.dirty.size || state.layout.size || state.busy) return;
     try {
       const v = await callJson('sheet_version', { path: state.file.path });
       if (v.mtimeMs === state.mtime) return;
@@ -142,7 +161,7 @@ async function main() {
   univer = createUniver({ locale: LocaleType.EN_US, locales: { [LocaleType.EN_US]: mergeLocales(sheetsCoreEnUS) }, darkMode: state.sqiril.dark, presets: [UniverSheetsCorePreset({ container: 'sheet', header: true, toolbar: true, footer: true })] });
   univer.univerAPI.addEvent(univer.univerAPI.Event.CommandExecuted, captureEdit);
   $('back').onclick = async () => { clearTimeout(saveTimer); await save(); showList(); };
-  window.addEventListener('beforeunload', () => { if (state.dirty.size) save(); });
+  window.addEventListener('beforeunload', () => { if (state.dirty.size || state.layout.size) save(); });
   if (new URLSearchParams(location.search).has('test')) window.__sheets = { state, univer, save, loadFile, openFile };
   showList();
 }

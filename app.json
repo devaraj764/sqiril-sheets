@@ -56,6 +56,11 @@
       "changes": true
     },
     {
+      "name": "sheet_save_layout",
+      "does": "Save column widths and row heights you set in the editor, in the file",
+      "changes": true
+    },
+    {
       "name": "sheet_changes",
       "does": "List the Copilot's changes you have not kept or undone, with the cells and their old and new values",
       "changes": false

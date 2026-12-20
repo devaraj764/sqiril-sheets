@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { allowed, changes, input, kb, resolveInside } from '../sdk/index.js';
-import { setCells } from '../office/office.js';
+import { setCells, setLayout } from '../office/office.js';
 import { workbook } from '../office/xlsx-view.js';
 
 const XLSX = /\.(xlsx|xlsm)$/i;
@@ -132,6 +132,23 @@ export default [
     description: 'For the Sheets screen: save cells the person typed in the editor. The Copilot should use sheet_apply.',
     inputSchema: { type: 'object', properties: { path: prop, edits: { type: 'array', items: { type: 'object', properties: { sheet: { type: 'string' }, ref: { type: 'string' }, value: { type: 'string' } }, required: ['sheet', 'ref', 'value'] } } }, required: ['path', 'edits'] },
     run: async ({ path: p, edits }) => apply(p, edits, 'you', 'your edits'),
+  },
+  {
+    name: 'sheet_save_layout', destructive: true,
+    description: 'For the Sheets screen: save column widths and row heights the person set in the editor, in pixels. The file is changed in place and the change can be undone.',
+    inputSchema: { type: 'object', properties: { path: prop, edits: { type: 'array', items: { type: 'object', properties: { sheet: { type: 'string' }, col: { type: 'integer', description: 'The column, counted from 0 (A is 0).' }, row: { type: 'integer', description: 'The row, counted from 0 (row 1 is 0).' }, size: { type: 'number', description: 'The new width or height in pixels.' } }, required: ['sheet', 'size'] } } }, required: ['path', 'edits'] },
+    run: async ({ path: p, edits }) => {
+      const { f, wb } = open(p);
+      if (!Array.isArray(edits) || !edits.length) throw new Error('Give the sizes as a list of { sheet, col or row, size }.');
+      if (edits.length > EDITS_MAX) throw new Error(`At most ${EDITS_MAX} sizes in one go.`);
+      const byName = new Map(wb.sheets.map((s) => [s.name.toLowerCase(), s.file]));
+      const unknown = [...new Set(edits.map((e) => String(e?.sheet ?? '')).filter((n) => !byName.has(n.toLowerCase())))];
+      if (unknown.length) throw new Error(`No sheet called ${unknown.map((n) => JSON.stringify(n)).join(', ')}. The sheets are: ${wb.sheets.map((s) => s.name).join(', ')}.`);
+      const r = setLayout(fs.readFileSync(f), edits.map((e) => ({ file: byName.get(String(e.sheet).toLowerCase()), col: e.col, row: e.row, size: e.size })));
+      if (!r.buf) return `Nothing was changed: could not set ${r.missing.join(', ') || 'those sizes'}.`;
+      const saved = changes.saveFile(f, r.buf, { source: 'you', label: 'your resizing' });
+      return `Saved ${r.done.length} ${r.done.length === 1 ? 'size' : 'sizes'} in ${path.basename(f)}${r.missing.length ? `; could not set ${r.missing.join(', ')}` : ''}.`;
+    },
   },
   {
     name: 'sheet_changes', readOnly: true,

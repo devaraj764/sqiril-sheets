@@ -152,6 +152,74 @@ export function setCells(buf, edits) {
   return { buf: zip(keep.filter((n) => all[n]).map((n) => ({ name: n, data: all[n] }))), done, missing };
 }
 
+/* ---------- column widths and row heights ---------- */
+
+const attrOf = (tag, name) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+/** A tag with one attribute set (added when it is not there). */
+const withAttr = (tag, name, value) => (attrOf(tag, name) === undefined ? tag.replace(/\s*\/?>$/, (end) => ` ${name}="${value}"${end.trim() === '/>' ? '/>' : '>'}`) : tag.replace(new RegExp(`(\\s${name}=")[^"]*(")`), `$1${value}$2`));
+const withoutAttr = (tag, name) => tag.replace(new RegExp(`\\s${name}="[^"]*"`), '');
+/** Pixels (what the editor works in) as the file stores them: a column width in characters (as the viewer reads it back: px = chars * 7 + 5), a row height in points. */
+const toChars = (px) => Math.round(((px - 5) / 7) * 100) / 100;
+const toPoints = (px) => Math.round(px * 75) / 100;
+
+/** Set one column's width (0-based `col`, in pixels) in a worksheet's XML: a range of columns that shares a <col> is split so only this one changes, and its other attributes (style) stay. */
+export function setColWidth(xml, col, px) {
+  const n = col + 1, w = toChars(px);
+  const made = (tag, min, max) => withAttr(withAttr(tag, 'min', min), 'max', max);
+  const m = /<cols\b[^>]*>([\s\S]*?)<\/cols>/.exec(xml);
+  const tags = m ? [...m[1].matchAll(/<col\b[^>]*?\/>/g)].map((x) => x[0]) : [];
+  const out = []; let placed = false;
+  for (const t of tags) {
+    const lo = Number(attrOf(t, 'min')), hi = Number(attrOf(t, 'max'));
+    if (!(lo <= n && n <= hi)) { out.push(t); continue; }
+    if (lo < n) out.push(made(t, lo, n - 1));
+    out.push(withAttr(withAttr(withoutAttr(made(t, n, n), 'hidden'), 'width', w), 'customWidth', '1'));
+    if (n < hi) out.push(made(t, n + 1, hi));
+    placed = true;
+  }
+  if (!placed) out.push(`<col min="${n}" max="${n}" width="${w}" customWidth="1"/>`);
+  out.sort((a, b) => Number(attrOf(a, 'min')) - Number(attrOf(b, 'min')));
+  const block = `<cols>${out.join('')}</cols>`;
+  if (m) return xml.replace(m[0], () => block);
+  if (/<sheetData\b/.test(xml)) return xml.replace(/<sheetData\b/, () => `${block}<sheetData`);
+  throw new Error('This sheet could not be read.');
+}
+
+/** Set one row's height (0-based `row`, in pixels) in a worksheet's XML, keeping the row's cells and other attributes; a row that is not there yet is added. */
+export function setRowHeight(xml, row, px) {
+  const rowN = row + 1, ht = toPoints(px);
+  const rowRe = new RegExp(`<row r="${rowN}"(?:[^>]*?/>|[^>]*>[\\s\\S]*?</row>)`), old = rowRe.exec(xml)?.[0];
+  if (old) {
+    const open = /^<row\b[^>]*?\/?>/.exec(old)[0];
+    return xml.replace(rowRe, () => old.replace(open, withAttr(withAttr(withoutAttr(withoutAttr(open, 'ht'), 'customHeight'), 'ht', ht), 'customHeight', '1')));
+  }
+  const made = `<row r="${rowN}" ht="${ht}" customHeight="1"/>`, after = [...xml.matchAll(/<row r="(\d+)"/g)].find((x) => Number(x[1]) > rowN);
+  if (after) return xml.slice(0, after.index) + made + xml.slice(after.index);
+  if (/<sheetData\s*\/>/.test(xml)) return xml.replace(/<sheetData\s*\/>/, () => `<sheetData>${made}</sheetData>`);
+  if (!xml.includes('</sheetData>')) throw new Error('This sheet could not be read.');
+  return xml.replace('</sheetData>', () => `${made}</sheetData>`);
+}
+
+/**
+ * Change column widths and row heights in an Excel file. `edits` is [{ file, col | row, size }]: `file` is the sheet's part (the viewer gives it), `col` or `row` a
+ * 0-based index, `size` in pixels. Nothing else in the file changes (no recalculation is needed).
+ */
+export function setLayout(buf, edits) {
+  const list = (Array.isArray(edits) ? edits : []).filter((e) => e && /^xl\/worksheets\/[\w.-]+\.xml$/.test(String(e.file)));
+  if (!list.length) throw new Error('Nothing to change.');
+  const all = unzip(buf, () => true), names = Object.keys(all);
+  if (!all['xl/workbook.xml']) throw new Error('This is not an Excel file.');
+  const done = [], missing = [];
+  for (const e of list) {
+    const part = all[e.file], isCol = Number.isInteger(e.col), isRow = Number.isInteger(e.row), size = Number(e.size);
+    const label = isCol ? `column ${e.col + 1}` : `row ${e.row + 1}`;
+    if (!part || isCol === isRow || !(size >= 1) || (isCol && (e.col < 0 || e.col > 16383)) || (isRow && (e.row < 0 || e.row > 1048575))) { missing.push(label); continue; }
+    try { all[e.file] = Buffer.from(isCol ? setColWidth(part.toString('utf8'), e.col, Math.min(Math.max(size, 8), 1500)) : setRowHeight(part.toString('utf8'), e.row, Math.min(Math.max(size, 4), 800)), 'utf8'); done.push(label); } catch { missing.push(label); }
+  }
+  if (!done.length) return { buf: null, done, missing };
+  return { buf: zip(names.filter((n) => all[n]).map((n) => ({ name: n, data: all[n] }))), done, missing };
+}
+
 /** What the viewer sends when someone saves an edited Office file: { changes: [{find, replace}] } for text, { cells: [{file, ref, value}] } for Excel. */
 export function apply(name, buf, payload) {
   const ext = /\.(docx|pptx|xlsx)$/i.exec(name)?.[1]?.toLowerCase();

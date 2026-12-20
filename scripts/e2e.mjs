@@ -64,6 +64,18 @@ try {
   ok('your typed edit is saved into the file', /E2E-edit/.test(after), after.split('\n').filter((l) => /E2E/.test(l)).join(' | '));
   ok('the status says Saved', /Saved/.test(await frame.$eval('#status', (e) => e.textContent)), await frame.$eval('#status', (e) => e.textContent));
   await page.screenshot({ path: path.join(OUT, '2-edited.png') });
+
+  // you resize: drag the border between columns A and B and between rows 1 and 2 (the headers are 46 px wide and 20 px tall; a column starts at 64 px and a row at 20); the sizes are saved into the file
+  // the grid is the biggest canvas in the editor (the others are the toolbar's and the scroll bars')
+  let sheetBox, area = 0; for (const c of await frame.$$('#sheet canvas')) { const b = await c.boundingBox(); if (b && b.width * b.height > area) { area = b.width * b.height; sheetBox = b; } }
+  const drag = async (x, y, dx, dy) => { await page.mouse.move(x, y); await sleep(400); await page.mouse.down(); await page.mouse.move(x + dx, y + dy, { steps: 10 }); await page.mouse.up(); await sleep(500); };
+  await drag(sheetBox.x + 46 + 64, sheetBox.y + 10, 60, 0);
+  await drag(sheetBox.x + 20, sheetBox.y + 20 + 20, 0, 30);
+  await sleep(2800);
+  const sized = JSON.parse(await call('sheet_load', { path: xlsx })).sheets[0];
+  ok('a column you widen is saved into the file', sized.widths[0] >= 110, `column A is ${sized.widths[0]} px`);
+  ok('a row you make taller is saved into the file', (sized.rows.find((r) => r[0] === 0)?.[1] ?? 0) >= 40, `row 1 is ${sized.rows.find((r) => r[0] === 0)?.[1]} px`);
+  ok('your edit is still in the file after the resize', /E2E-edit/.test(await call('sheet_read', { path: xlsx })));
   const afterEdit = fs.readFileSync(xlsx);
 
   // the Copilot edits: a change appears with Keep and Undo

@@ -25,7 +25,9 @@ const original = fs.readFileSync(xlsx);
 
 const port = 19300 + Math.floor(Math.random() * 300);
 const s = await start({ port, log: () => {} }); const token = loadToken();
-const inst = await apps.install({ folder: `${SHEETS}/dist` }, { folders: [docs] });
+// the Files page's folders too (My files, made files), as a new install is offered them by default
+const own = apps.defaultFolders().filter((f) => ['my-files', 'made-files'].includes(path.basename(f)));
+const inst = await apps.install({ folder: `${SHEETS}/dist` }, { folders: [docs, ...own] });
 ok('Sheets installs from its built folder', !!inst, JSON.stringify(inst.notes || []));
 const row = apps.list().find((a) => a.id === 'sheets');
 ok('it is on and lists a screen', row?.on === true && row.screen?.opens?.includes('.xlsx'), JSON.stringify(row?.screen));
@@ -33,6 +35,7 @@ const call = (tool, args) => mcp.callDirect('app-sheets', tool, args).then((r) =
 
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu', '--window-size=1400,900'], defaultViewport: { width: 1400, height: 900 }, userDataDir: path.join(OUT, 'prof') });
 const page = await browser.newPage();
+await page.evaluateOnNewDocument(() => { window.__realOpen = window.open; if (!location.pathname.startsWith('/files')) window.open = () => null; }); // the Apps page's Open: a blocked pop-up shows the app in place (the Files page below opens a real window)
 const errors = []; page.on('pageerror', (e) => errors.push(String(e).slice(0, 200))); page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text().slice(0, 200)); });
 try {
   const code = (await (await fetch(`http://127.0.0.1:${port}/launch`, { method: 'POST', headers: { authorization: `Bearer ${token}` } })).json()).code;
@@ -102,6 +105,38 @@ try {
   ok('the frame cannot read the panel page', parentAccess === 'blocked', parentAccess);
   await frame.click('#back'); await frame.waitForSelector('.file', { timeout: 10000 });
   ok('Files goes back to the list', true);
+
+  // a file of the Files page opens in the app's own window: "Open in Sheets" makes a window of its own, with no menu around it, and the file is open in it
+  const myfiles = await import(`${SQIRIL}/packages/core/lib/brain/myfiles.js`);
+  const copy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-myfile-')), 'plan.xlsx'); fs.writeFileSync(copy, makeXlsx('--- Sheet: Plan ---\nStep,Owner\nShip,Dev\n'));
+  const mine = myfiles.add(copy);
+  await page.goto(`http://127.0.0.1:${port}/files/my/${mine.id}`, { waitUntil: 'networkidle0', timeout: 30000 });
+  await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => /Open in Sheets/.test(b.innerText)), { timeout: 20000 });
+  ok('the file page offers Open in Sheets for an .xlsx', true);
+  const popupReady = new Promise((res) => browser.once('targetcreated', (t) => res(t.page())));
+  const handles = await page.$$('button'); let open;
+  for (const h of handles) if (/Open in Sheets/.test(await h.evaluate((e) => e.innerText))) open = h;
+  await open.click();
+  const popup = await Promise.race([popupReady, sleep(15000).then(() => null)]);
+  ok('a window of its own opens', !!popup);
+  if (popup) {
+    await popup.setViewport({ width: 1300, height: 850 });
+    await popup.waitForSelector('iframe[title="Sheets"]', { timeout: 20000 });
+    const pf = await (await popup.$('iframe[title="Sheets"]')).contentFrame();
+    await pf.waitForSelector('canvas', { timeout: 30000 }); await sleep(2000);
+    ok('the address is the app and the file, nothing else', new URL(popup.url()).pathname === '/app/sheets' && new URL(popup.url()).searchParams.get('file') === `my:${mine.id}`, popup.url());
+    ok('the file is open straight away, under its own name', (await pf.$eval('#title', (e) => e.textContent)) === 'plan.xlsx', await pf.$eval('#title', (e) => e.textContent));
+    ok('the window has no menu around the app', !(await popup.evaluate(() => /Brain & memory|Health & activity/.test(document.body.innerText))));
+    ok('the window is named for the file and the app', /plan\.xlsx.*Sheets/.test(await popup.title()), await popup.title());
+    const sheetText = await call('sheet_read', { path: myfiles.pathOf(mine.id).path });
+    ok('it is the stored copy that is open', /Ship/.test(sheetText), sheetText.slice(0, 80));
+    await popup.screenshot({ path: path.join(OUT, '3-own-window.png') });
+    // an address that is not an app's own window is refused by the window itself, and a ref that is a path never reaches the app
+    const bad = await browser.newPage(); await bad.goto(`http://127.0.0.1:${port}/app/sheets?file=${encodeURIComponent('/etc/hostname')}`, { waitUntil: 'networkidle0', timeout: 30000 });
+    await bad.waitForFunction(() => /not there any more/.test(document.body.innerText), { timeout: 15000 });
+    ok('a path in place of a Files ref is refused', true); await bad.close();
+    await popup.close();
+  }
 } catch (e) { ok('the run finished without an exception', false, String(e.stack || e).slice(0, 400)); await page.screenshot({ path: path.join(OUT, 'fail.png') }).catch(() => {}); }
 const real = errors.filter((x) => !x.includes('example.com')); ok('no page errors (the blocked network probe is expected)', real.length === 0, real.slice(0, 3).join(' || '));
 await browser.close(); s.close(); await mcp.closeAll();

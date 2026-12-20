@@ -47,3 +47,11 @@ test('a page opened outside Sqiril says so at once; a call that is never answere
   await assert.rejects(s.call('slow'), /slow took longer than/);
   const open = s.call('open'); s.close(); await assert.rejects(open, /screen was closed/); assert.equal(p.listeners.length, 0);
 });
+
+test('a file the window was asked to open is passed on, and only when it looks like one', async () => {
+  const withFile = pair(); const a = connect({ win: withFile.win }); withFile.fromWindow({ sqiril: 1, type: 'init', file: { path: '/home/me/Budget.xlsx', name: 'Budget.xlsx', extra: 1 } });
+  assert.deepEqual((await a).file, { path: '/home/me/Budget.xlsx', name: 'Budget.xlsx' });
+  for (const bad of [undefined, null, 'x', 5, {}, { path: 1, name: 'a' }, { path: '/a' }]) {
+    const p = pair(); const r = connect({ win: p.win }); p.fromWindow({ sqiril: 1, type: 'init', file: bad }); assert.equal((await r).file, null, JSON.stringify(bad));
+  }
+});

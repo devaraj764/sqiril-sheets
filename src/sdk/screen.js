@@ -2,7 +2,8 @@
 // it imports nothing from Node. Use it from the screen's own script:
 //
 //   import { connect } from './sdk/screen.js';   // (the path to this file from your screen's script)
-//   const sqiril = await connect();                       // { opens, tools, dark, call, callJson }
+//   const sqiril = await connect();                       // { opens, tools, dark, file, call, callJson }
+//   if (sqiril.file) openIt(sqiril.file.path);              // the window was asked to open one file: { path, name }, or null
 //   const rows = await sqiril.callJson('sheet_read', { path, range: 'A1:D20' });
 //
 // The window answers only this frame, and the core passes a call on only if it is one of this app's tools that is switched on, so a screen can do
@@ -38,6 +39,7 @@ export function connect({ win = globalThis, target = win.parent, helloMs = 4000,
       });
       return {
         opens: Array.isArray(init.opens) ? init.opens : [], tools: Array.isArray(init.tools) ? init.tools : [], dark: !!init.dark,
+        file: init.file && typeof init.file.path === 'string' && typeof init.file.name === 'string' ? { path: init.file.path, name: init.file.name } : null,
         call, callJson: async (tool, args) => JSON.parse(await call(tool, args)),
         close: () => { win.removeEventListener('message', onMessage); for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error('The screen was closed.')); } pending.clear(); },
       };

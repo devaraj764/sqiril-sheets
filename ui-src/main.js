@@ -61,10 +61,10 @@ async function loadFile(path, { keepSheet = true } = {}) {
   renderChanges();
 }
 
-async function openFile(path) {
+async function openFile(path, shownName) {
   state.layout.clear();
   $('picker').hidden = true; $('book').hidden = false; $('side').hidden = false; say('Opening…');
-  try { await loadFile(path, { keepSheet: false }); $('title').textContent = state.file.name; say('Saved'); startWatching(); }
+  try { await loadFile(path, { keepSheet: false }); $('title').textContent = shownName || state.file.name; say('Saved'); startWatching(); }
   catch (e) { say(String(e.message || e), true); showList(); }
 }
 
@@ -163,6 +163,8 @@ async function main() {
   $('back').onclick = async () => { clearTimeout(saveTimer); await save(); showList(); };
   window.addEventListener('beforeunload', () => { if (state.dirty.size || state.layout.size) save(); });
   if (new URLSearchParams(location.search).has('test')) window.__sheets = { state, univer, save, loadFile, openFile };
+  // Opened from Sqiril's Files page with a file: open that one straight away (its list is still there behind Files); otherwise show the list.
+  if (state.sqiril.file) { await openFile(state.sqiril.file.path, state.sqiril.file.name); return; }
   showList();
 }
 main();

@@ -26,6 +26,7 @@ button:hover { border-color: var(--accent); }
 .file span.muted { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .empty { grid-column: 1 / -1; padding: 28px 12px; text-align: center; }
 #book { flex: 1; min-width: 0; } #sheet { width: 100%; height: 100%; }
+#changesBtn { font-size: 12px; padding: 4px 10px; } #changesBtn[aria-expanded=true] { border-color: var(--accent); }
 #side { width: 300px; flex: none; padding: 12px; border-left: 1px solid var(--line); overflow: auto; }
 .muted { color: var(--muted); font-size: 12px; margin: 4px 0; }
 .turn { border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-bottom: 10px; } .turn h3 { margin: 0; font-size: 13px; }

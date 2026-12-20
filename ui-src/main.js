@@ -46,7 +46,7 @@ function paintList() {
 
 async function showList() {
   state.file = null; stopWatching(); if (state.unit) { univer.univerAPI.disposeUnit(state.unit); state.unit = null; }
-  $('book').hidden = true; $('side').hidden = true; $('picker').hidden = false; $('title').textContent = 'Sheets'; say(''); $('back').hidden = true;
+  $('book').hidden = true; $('side').hidden = true; $('changesBtn').hidden = true; $('picker').hidden = false; $('title').textContent = 'Sheets'; say(''); $('back').hidden = true;
   $('files').replaceChildren(el('p', { className: 'muted empty', textContent: 'Looking for Excel files…' }));
   try {
     const { files, more } = await callJson('sheets_list', {});
@@ -86,7 +86,7 @@ async function loadFile(path, { keepSheet = true } = {}) {
 
 async function openFile(path, shownName) {
   state.layout.clear();
-  $('picker').hidden = true; $('book').hidden = false; $('side').hidden = false; say('Opening…'); $('back').hidden = false;
+  $('picker').hidden = true; $('book').hidden = false; say('Opening…'); $('back').hidden = false; state.lastTurns = -1; state.sideOpen = false;
   try { await loadFile(path, { keepSheet: false }); $('title').textContent = shownName || state.file.name; say('Saved'); startWatching(); }
   catch (e) { say(String(e.message || e), true); showList(); }
 }
@@ -154,7 +154,16 @@ function startWatching() {
   }, POLL_MS);
 }
 
+/** The Copilot's changes panel is out of the way until there is something to decide: it opens when changes are waiting and closes when none are, and the button in the bar opens and closes it. */
+function syncSide() {
+  const n = state.turns.length;
+  $('side').hidden = !(state.file && state.sideOpen);
+  const b = $('changesBtn'); b.hidden = !state.file; b.textContent = n ? `Copilot changes · ${n}` : 'Copilot changes'; b.setAttribute('aria-expanded', String(!$('side').hidden));
+}
+
 function renderChanges() {
+  if (state.turns.length !== state.lastTurns) { state.sideOpen = state.turns.length > 0; state.lastTurns = state.turns.length; }
+  syncSide();
   const box = $('changes');
   if (!state.turns.length) { box.replaceChildren(el('p', { className: 'muted', textContent: 'No changes from the Copilot waiting for you. When it changes this file they appear here, highlighted in the sheet, and you keep or undo each one.' })); return; }
   box.replaceChildren(...state.turns.map((t) => {
@@ -184,6 +193,7 @@ async function main() {
   univer = createUniver({ locale: LocaleType.EN_US, locales: { [LocaleType.EN_US]: mergeLocales(sheetsCoreEnUS) }, darkMode: state.sqiril.dark, presets: [UniverSheetsCorePreset({ container: 'sheet', header: true, toolbar: true, footer: true })] });
   univer.univerAPI.addEvent(univer.univerAPI.Event.CommandExecuted, captureEdit);
   $('back').onclick = async () => { clearTimeout(saveTimer); await save(); showList(); };
+  $('changesBtn').onclick = () => { state.sideOpen = !state.sideOpen; syncSide(); };
   $('search').oninput = (e) => { ex.q = e.target.value; paintList(); };
   $('search').onkeydown = (e) => { if (e.key === 'Enter') { const first = select(ex.files, ex)[0]; if (first) openFile(first.path, cleanName(first)); } else if (e.key === 'Escape' && ex.q) { ex.q = ''; e.target.value = ''; paintList(); } };
   $('sort').onchange = (e) => { ex.sort = e.target.value; paintList(); };

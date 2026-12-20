@@ -82,9 +82,11 @@ try {
   ok('your edit is still in the file after the resize', /E2E-edit/.test(await call('sheet_read', { path: xlsx })));
   const afterEdit = fs.readFileSync(xlsx);
 
+  ok('with no Copilot changes waiting, their panel is out of the way and the bar has a button for it', (await frame.$eval('#side', (e) => e.hidden)) && !(await frame.$eval('#changesBtn', (e) => e.hidden)), await frame.$eval('#changesBtn', (e) => e.textContent));
   // the Copilot edits: a change appears with Keep and Undo
   await call('sheet_apply', { path: xlsx, label: 'raise rent', edits: [{ sheet: 'Budget', ref: 'B2', value: '1200' }, { sheet: 'Budget', ref: 'B4', value: '=B2+B3' }] });
   await frame.waitForFunction(() => document.querySelector('#changes .turn'), { timeout: 12000 });
+  ok('a change from the Copilot opens the panel, and the button counts it', !(await frame.$eval('#side', (e) => e.hidden)) && /· 1/.test(await frame.$eval('#changesBtn', (e) => e.textContent)), await frame.$eval('#changesBtn', (e) => e.textContent));
   const turnText = await frame.$eval('#changes', (e) => e.innerText);
   ok('the Copilot\'s change shows with its label and cells', /raise rent/.test(turnText) && /Budget!B2: 1000 → 1200/.test(turnText) && /Budget!B4/.test(turnText), turnText.replace(/\n/g, ' | ').slice(0, 200));
   await sleep(500); await page.screenshot({ path: path.join(OUT, '3-copilot.png') });

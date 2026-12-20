@@ -107,6 +107,9 @@ try {
   ok('Files goes back to the list', true);
 
   // a file of the Files page opens in the app's own window: "Open in Sheets" makes a window of its own, with no menu around it, and the file is open in it
+  // an app installed before the Files page's folders were offered by default has only its own: opening a file from the Files page gives it the folder the file is in
+  await apps.setFolders('sheets', [docs]);
+  ok('before: the app has no Files page folder', !apps.list().find((a) => a.id === 'sheets').folders.some((f) => path.basename(f) === 'my-files'));
   const myfiles = await import(`${SQIRIL}/packages/core/lib/brain/myfiles.js`);
   const copy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-myfile-')), 'plan.xlsx'); fs.writeFileSync(copy, makeXlsx('--- Sheet: Plan ---\nStep,Owner\nShip,Dev\n'));
   const mine = myfiles.add(copy);
@@ -129,6 +132,7 @@ try {
     ok('the window has no menu around the app', !(await popup.evaluate(() => /Brain & memory|Health & activity/.test(document.body.innerText))));
     ok('the window is named for the file and the app', /plan\.xlsx.*Sheets/.test(await popup.title()), await popup.title());
     const sheetText = await call('sheet_read', { path: myfiles.pathOf(mine.id).path });
+    ok('the app was given My files by opening the file, and kept its own folder', apps.list().find((a) => a.id === 'sheets').folders.some((f) => path.basename(f) === 'my-files') && apps.list().find((a) => a.id === 'sheets').folders.includes(docs));
     ok('it is the stored copy that is open', /Ship/.test(sheetText), sheetText.slice(0, 80));
     await popup.screenshot({ path: path.join(OUT, '3-own-window.png') });
     // an address that is not an app's own window is refused by the window itself, and a ref that is a path never reaches the app

@@ -9,9 +9,22 @@ body { display: flex; flex-direction: column; font: 14px/1.4 system-ui, sans-ser
 .note { margin: 0; padding: 6px 12px; font-size: 12px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
 main { flex: 1; min-height: 0; display: flex; }
 #picker { flex: 1; padding: 20px 24px; overflow: auto; } #picker h2, #side h2 { margin: 0 0 12px; font-size: 14px; }
-#files { display: grid; gap: 6px; max-width: 640px; }
-.file { display: grid; text-align: left; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: none; color: inherit; cursor: pointer; }
-.file:hover, button:hover { border-color: var(--accent); } .file span { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button:hover { border-color: var(--accent); }
+.explore { max-width: 980px; margin: 0 auto; display: grid; gap: 12px; }
+.explore-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; } .explore-head h2 { margin: 0; font-size: 16px; }
+.explore-tools { display: flex; gap: 8px; }
+.explore-tools input, .explore-tools select { font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.explore-tools input { flex: 1; min-width: 0; } .explore-tools input:focus, .explore-tools select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; } .chips:empty { display: none; }
+.chip { font: inherit; font-size: 12px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: none; color: inherit; cursor: pointer; }
+.chip[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: var(--accent); } .chip i { font-style: normal; color: var(--muted); margin-left: 4px; }
+#files { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.file { display: flex; align-items: center; gap: 12px; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: none; color: inherit; cursor: pointer; min-width: 0; font: inherit; }
+.file:hover, .file:focus-visible { border-color: var(--accent); outline: none; background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.file .ico { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 9px; background: color-mix(in srgb, #1f8f4e 16%, transparent); color: #1f8f4e; }
+.file .txt { display: grid; gap: 2px; min-width: 0; } .file b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file span.muted { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.empty { grid-column: 1 / -1; padding: 28px 12px; text-align: center; }
 #book { flex: 1; min-width: 0; } #sheet { width: 100%; height: 100%; }
 #side { width: 300px; flex: none; padding: 12px; border-left: 1px solid var(--line); overflow: auto; }
 .muted { color: var(--muted); font-size: 12px; margin: 4px 0; }

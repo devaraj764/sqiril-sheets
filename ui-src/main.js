@@ -4,6 +4,7 @@ import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets';
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core';
 import sheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US';
 import { connect } from '../src/sdk/screen.js';
+import { ago, cleanName, dirOf, folders as foldersOf, select, sizeLabel } from './explorer.js';
 import { toWorkbook } from './convert.js';
 
 const $ = (id) => document.getElementById(id);
@@ -18,19 +19,41 @@ const call = (tool, args) => state.sqiril.call(tool, args);
 const callJson = (tool, args) => state.sqiril.callJson(tool, args);
 const refOf = (c, r) => { let s = ''; for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return `${s}${r + 1}`; };
 
-// ---- the file list ---------------------------------------------------------------------------------------------------------------------
+// ---- the file list: a small explorer (search, folders, sort) over what the app was given ----------------------------------------------------------
+const ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>';
+const ex = { files: [], more: false, q: '', dir: '', sort: 'recent' };
+
+function paintList() {
+  const box = $('files'), shown = select(ex.files, ex), groups = foldersOf(ex.files);
+  $('tools').hidden = !ex.files.length;
+  $('count').textContent = ex.files.length ? `${shown.length === ex.files.length ? shown.length : `${shown.length} of ${ex.files.length}`} file${ex.files.length === 1 ? '' : 's'}${ex.more ? ' (the newest)' : ''}` : '';
+  // one chip per folder, when there is more than one to choose from
+  $('folders').replaceChildren(...(groups.length > 1 ? [{ dir: '', label: 'All', count: ex.files.length }, ...groups] : []).map((g) => {
+    const chip = el('button', { type: 'button', className: 'chip' }, g.label, el('i', { textContent: String(g.count) }));
+    chip.title = g.dir || 'Every folder'; chip.setAttribute('aria-pressed', String(ex.dir === g.dir));
+    chip.onclick = () => { ex.dir = g.dir; paintList(); }; return chip;
+  }));
+  if (!ex.files.length) { box.replaceChildren(el('p', { className: 'muted empty', textContent: 'No Excel files (.xlsx or .xlsm) in the folders you chose for this app. Add a folder on the Apps page.' })); return; }
+  if (!shown.length) { box.replaceChildren(el('p', { className: 'muted empty', textContent: ex.q.trim() ? `No spreadsheet matches "${ex.q.trim()}".` : 'No spreadsheet in this folder.' })); return; }
+  box.replaceChildren(...shown.map((f) => {
+    const b = el('button', { type: 'button', className: 'file' });
+    const ico = el('span', { className: 'ico' }); ico.innerHTML = ICON;
+    const where = foldersOf([f])[0].label;
+    b.append(ico, el('span', { className: 'txt' }, el('b', { textContent: cleanName(f) }), el('span', { className: 'muted', textContent: `${where} · ${ago(f.modified)} · ${sizeLabel(f.size)}` })));
+    b.title = f.path; b.onclick = () => openFile(f.path, cleanName(f)); return b;
+  }));
+}
+
 async function showList() {
   state.file = null; stopWatching(); if (state.unit) { univer.univerAPI.disposeUnit(state.unit); state.unit = null; }
-  $('book').hidden = true; $('side').hidden = true; $('picker').hidden = false; $('title').textContent = 'Sheets'; say('');
-  const box = $('files'); box.replaceChildren(el('p', { className: 'muted', textContent: 'Looking for Excel files…' }));
+  $('book').hidden = true; $('side').hidden = true; $('picker').hidden = false; $('title').textContent = 'Sheets'; say(''); $('back').hidden = true;
+  $('files').replaceChildren(el('p', { className: 'muted empty', textContent: 'Looking for Excel files…' }));
   try {
     const { files, more } = await callJson('sheets_list', {});
-    if (!files.length) { box.replaceChildren(el('p', { className: 'muted', textContent: 'No Excel files (.xlsx or .xlsm) in the folders you chose for this app. Add a folder on the Apps page.' })); return; }
-    box.replaceChildren(...files.map((f) => {
-      const b = el('button', { type: 'button', className: 'file' }, el('b', { textContent: f.name }), el('span', { className: 'muted', textContent: `${f.path.replace(f.name, '')} · ${new Date(f.modified).toLocaleString()}` }));
-      b.onclick = () => openFile(f.path); return b;
-    }), ...(more ? [el('p', { className: 'muted', textContent: 'There are more files than this; showing the newest.' })] : []));
-  } catch (e) { box.replaceChildren(el('p', { className: 'bad', textContent: String(e.message || e) })); }
+    ex.files = files; ex.more = more;
+    if (ex.dir && !files.some((f) => dirOf(f.path) === ex.dir)) ex.dir = ''; // the folder it was narrowed to has no file now
+    paintList(); $('search').focus();
+  } catch (e) { $('files').replaceChildren(el('p', { className: 'bad empty', textContent: String(e.message || e) })); }
 }
 
 // ---- the workbook ------------------------------------------------------------------------------------------------------------------------
@@ -63,7 +86,7 @@ async function loadFile(path, { keepSheet = true } = {}) {
 
 async function openFile(path, shownName) {
   state.layout.clear();
-  $('picker').hidden = true; $('book').hidden = false; $('side').hidden = false; say('Opening…');
+  $('picker').hidden = true; $('book').hidden = false; $('side').hidden = false; say('Opening…'); $('back').hidden = false;
   try { await loadFile(path, { keepSheet: false }); $('title').textContent = shownName || state.file.name; say('Saved'); startWatching(); }
   catch (e) { say(String(e.message || e), true); showList(); }
 }
@@ -161,6 +184,9 @@ async function main() {
   univer = createUniver({ locale: LocaleType.EN_US, locales: { [LocaleType.EN_US]: mergeLocales(sheetsCoreEnUS) }, darkMode: state.sqiril.dark, presets: [UniverSheetsCorePreset({ container: 'sheet', header: true, toolbar: true, footer: true })] });
   univer.univerAPI.addEvent(univer.univerAPI.Event.CommandExecuted, captureEdit);
   $('back').onclick = async () => { clearTimeout(saveTimer); await save(); showList(); };
+  $('search').oninput = (e) => { ex.q = e.target.value; paintList(); };
+  $('search').onkeydown = (e) => { if (e.key === 'Enter') { const first = select(ex.files, ex)[0]; if (first) openFile(first.path, cleanName(first)); } else if (e.key === 'Escape' && ex.q) { ex.q = ''; e.target.value = ''; paintList(); } };
+  $('sort').onchange = (e) => { ex.sort = e.target.value; paintList(); };
   window.addEventListener('beforeunload', () => { if (state.dirty.size || state.layout.size) save(); });
   if (new URLSearchParams(location.search).has('test')) window.__sheets = { state, univer, save, loadFile, openFile };
   // Opened from Sqiril's Files page with a file: open that one straight away (its list is still there behind Files); otherwise show the list.

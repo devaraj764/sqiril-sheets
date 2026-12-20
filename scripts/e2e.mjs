@@ -21,6 +21,7 @@ const results = []; const ok = (n, c, extra = '') => { results.push([c ? 'PASS' 
 const docs = fs.realpathSync(path.join(home, 'Documents'));
 const xlsx = path.join(docs, 'budget.xlsx');
 fs.writeFileSync(xlsx, makeXlsx('--- Sheet: Budget ---\nItem,Cost\nRent,1000\nFood,300\n--- Sheet: Notes ---\nhello,world\n'));
+fs.mkdirSync(path.join(docs, 'Archive')); fs.writeFileSync(path.join(docs, 'Archive', 'old-plan.xlsx'), makeXlsx('--- Sheet: Old ---\nA,B\n1,2\n')); // a second folder, for the explorer
 const original = fs.readFileSync(xlsx);
 
 const port = 19300 + Math.floor(Math.random() * 300);
@@ -52,7 +53,7 @@ try {
   await frame.waitForSelector('.file', { timeout: 20000 });
   const listed = await frame.$$eval('.file b', (n) => n.map((x) => x.textContent));
   ok('the file list shows the Excel file', listed.includes('budget.xlsx'), JSON.stringify(listed));
-  await frame.click('.file');
+  await frame.evaluate(() => [...document.querySelectorAll('.file')].find((b) => b.querySelector('b').textContent === 'budget.xlsx').click());
   await frame.waitForSelector('canvas', { timeout: 30000 });
   await sleep(2500);
   ok('the editor opens the file', (await frame.$eval('#title', (e) => e.textContent)) === 'budget.xlsx');
@@ -105,6 +106,25 @@ try {
   ok('the frame cannot read the panel page', parentAccess === 'blocked', parentAccess);
   await frame.click('#back'); await frame.waitForSelector('.file', { timeout: 10000 });
   ok('Files goes back to the list', true);
+
+  // the explorer: a search box, a chip per folder, a sort, and Enter opens the first
+  const names = () => frame.$$eval('.file b', (n) => n.map((x) => x.textContent));
+  ok('the list has a search box, a sort and a chip for each folder', !!(await frame.$('#search')) && !!(await frame.$('#sort')) && (await frame.$$('.chip')).length === 3, `${(await frame.$$('.chip')).length} chips`);
+  await page.screenshot({ path: path.join(OUT, '2b-explorer.png') });
+  await frame.type('#search', 'old');
+  ok('searching narrows the list to the matching file', JSON.stringify(await names()) === '["old-plan.xlsx"]', JSON.stringify(await names()));
+  await frame.$eval('#search', (e) => { e.value = ''; e.dispatchEvent(new Event('input')); });
+  await frame.evaluate(() => [...document.querySelectorAll('.chip')].find((c) => c.textContent.startsWith('Archive')).click());
+  ok('a folder chip narrows the list to that folder', JSON.stringify(await names()) === '["old-plan.xlsx"]', JSON.stringify(await names()));
+  await frame.evaluate(() => [...document.querySelectorAll('.chip')].find((c) => c.textContent.startsWith('All')).click());
+  await frame.select('#sort', 'name');
+  ok('sorting by name puts budget.xlsx first', (await names())[0] === 'budget.xlsx', JSON.stringify(await names()));
+  await frame.type('#search', 'old'); await page.keyboard.press('Enter');
+  await frame.waitForSelector('canvas', { timeout: 30000 }); await sleep(1500);
+  ok('Enter opens the first match', (await frame.$eval('#title', (e) => e.textContent)) === 'old-plan.xlsx', await frame.$eval('#title', (e) => e.textContent));
+  await frame.click('#back'); await frame.waitForSelector('.file', { timeout: 10000 });
+  ok('the search and folder are still there when you come back', (await frame.$eval('#search', (e) => e.value)) === 'old');
+  await frame.$eval('#search', (e) => { e.value = ''; e.dispatchEvent(new Event('input')); });
 
   // a file of the Files page opens in the app's own window: "Open in Sheets" makes a window of its own, with no menu around it, and the file is open in it
   // an app installed before the Files page's folders were offered by default has only its own: opening a file from the Files page gives it the folder the file is in

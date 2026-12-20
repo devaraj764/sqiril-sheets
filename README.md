@@ -16,6 +16,7 @@ A spreadsheet editor app for [Sqiril Copilot](https://github.com/devaraj764/Sqir
 
 **Your control:**
 
+- The file list is a small explorer: search by name or folder, a chip for each folder, sort by recent, name or size, and Enter opens the first match. Files in Sqiril's own folders show without the id Sqiril puts in front of their names.
 - Open a file from Sqiril's Apps page (Open) and edit it by hand: typing, formulas, formatting and the rest of Univer's editor. Your cell edits are saved a second after you stop, and so are column widths and row heights you set by dragging a header border.
 - When the Copilot changes the file, the screen notices within a couple of seconds, reloads, **highlights the cells it changed** and lists them with the old and new value; **Keep** or **Undo** each change. Undo refuses (and offers "Undo anyway") if you edited the file after that change.
 - The old versions live in a "Sqiril undo" folder at the top of the folder you allowed: the last 20 changes, at most 500 MB.

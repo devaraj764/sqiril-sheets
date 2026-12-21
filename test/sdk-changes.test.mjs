@@ -125,3 +125,25 @@ test('the bytes a file had before a turn can be read back, until the turn is kep
   assert.throws(() => c.beforeOf(f('before.txt'), id, f('other.txt')), /did not touch/); assert.throws(() => c.beforeOf(f('before.txt'), 'nope', f('before.txt')), /not in the list/);
   c.keep(f('before.txt'), id); assert.throws(() => c.beforeOf(f('before.txt'), id, f('before.txt')), /was kept/);
 });
+
+test('a folder that is read-only refuses a save with a plain sentence, and a changeable one still saves', async () => {
+  const ro = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sdk-ro-')));
+  const prev = process.env.SQIRIL_APP_READONLY;
+  try {
+    process.env.SQIRIL_APP_FOLDERS = [root, ro].join(path.delimiter);
+    process.env.SQIRIL_APP_READONLY = ro;
+    const { assertWritable, readOnlyFolders } = await import('../src/sdk/folders.js');
+    const c = make();
+    assert.deepEqual(readOnlyFolders(), [ro]);
+    assert.throws(() => assertWritable(path.join(ro, 'a.txt')), /only read/);
+    assert.throws(() => c.saveFile(path.join(ro, 'a.txt'), 'x', { label: 'try' }), /may only read/);
+    assert.equal(fs.existsSync(path.join(ro, 'a.txt')), false);
+    assert.equal(fs.readdirSync(ro).length, 0, 'nothing was made in a read-only folder, not even an undo folder');
+    assert.doesNotThrow(() => assertWritable(f('ok.txt')));
+    assert.equal(c.saveFile(f('ok.txt'), 'fine', { label: 'save' }).created, true);
+  } finally {
+    process.env.SQIRIL_APP_FOLDERS = root;
+    if (prev === undefined) delete process.env.SQIRIL_APP_READONLY; else process.env.SQIRIL_APP_READONLY = prev;
+    fs.rmSync(ro, { recursive: true, force: true });
+  }
+});

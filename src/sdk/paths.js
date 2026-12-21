@@ -2,7 +2,7 @@
 // A tool never replaces a file unless it was asked to (overwrite: true): by default it saves next to the original as "<name> (edited).<ext>".
 import fs from 'node:fs';
 import path from 'node:path';
-import { allowed, resolveInside } from './folders.js';
+import { allowed, assertWritable, resolveInside } from './folders.js';
 
 export const MAX_BYTES = 200 * 1024 * 1024; // the largest file a tool loads into memory
 
@@ -32,6 +32,7 @@ export function output({ from, to, suffix = 'edited', ext, overwrite = false, ki
     target = path.join(path.dirname(from), `${path.basename(from, path.extname(from))} (${suffix})${e}`);
   }
   const f = resolveInside(target, { mustExist: false });
+  assertWritable(f);
   if (kind && !kind.test(f)) throw new Error(`${path.basename(f)} does not have the right ending for a ${what}.`);
   if (fs.existsSync(f)) {
     if (overwrite !== true) throw new Error(`${f} already exists. Pick another name, or set overwrite to true to replace it.`);

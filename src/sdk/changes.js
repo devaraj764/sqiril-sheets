@@ -13,12 +13,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveInside } from './folders.js';
+import { assertWritable, resolveInside } from './folders.js';
 import { rootOf } from './paths.js';
 
 export const UNDO_DIR = 'Sqiril undo';
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 const writeAtomic = (file, data) => {
+  assertWritable(file);
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${crypto.randomBytes(4).toString('hex')}.tmp`);
   try { fs.writeFileSync(tmp, data); fs.renameSync(tmp, file); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
 };

@@ -5,6 +5,7 @@
 //   const sqiril = await connect();                       // { opens, tools, dark, file, call, callJson }
 //   if (sqiril.file) openIt(sqiril.file.path);              // the window was asked to open one file: { path, name }, or null
 //   const rows = await sqiril.callJson('sheet_read', { path, range: 'A1:D20' });
+//   sqiril.setFile(path);                                    // tell the window which file the screen shows (null for none), so its address and a reload follow it
 //
 // The window answers only this frame, and the core passes a call on only if it is one of this app's tools that is switched on, so a screen can do
 // nothing but ask its own app. The frame has no network and no sign-in. See Sqiril's lib/sites/app-screens.js for the other half.
@@ -41,6 +42,7 @@ export function connect({ win = globalThis, target = win.parent, helloMs = 4000,
         opens: Array.isArray(init.opens) ? init.opens : [], tools: Array.isArray(init.tools) ? init.tools : [], dark: !!init.dark,
         file: init.file && typeof init.file.path === 'string' && typeof init.file.name === 'string' ? { path: init.file.path, name: init.file.name } : null,
         call, callJson: async (tool, args) => JSON.parse(await call(tool, args)),
+        setFile: (path) => target.postMessage({ sqiril: 1, type: 'location', file: typeof path === 'string' && path ? path : null }, '*'),
         close: () => { win.removeEventListener('message', onMessage); for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error('The screen was closed.')); } pending.clear(); },
       };
     };

@@ -45,7 +45,10 @@ try {
   await page.waitForFunction(() => document.body.innerText.includes('Sheets'), { timeout: 15000 });
   await page.evaluate(() => { const t = [...document.querySelectorAll('button,a,[role=button]')].find((e) => /^\s*Sheets\b/.test(e.innerText) || e.innerText.trim().startsWith('Sheets')); t?.click(); });
   await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Open'), { timeout: 15000 });
-  ok('the Apps page shows an Open button for Sheets', true);
+  ok('the Apps page shows an Open button for Sheets, on its own address', new URL(page.url()).pathname === '/apps/sheets', page.url());
+  await page.screenshot({ path: path.join(OUT, '1a-detail.png') });
+  await page.evaluate(() => [...document.querySelectorAll('[role=tab]')].find((t) => /^Permissions/.test(t.innerText.trim())).click());
+  await page.waitForSelector('[role=table][aria-label^="What this app can do"]', { timeout: 10000 });
   // the permissions table: a row per tool with Always allow / Ask every time, defaults by what each tool does, and a click saves
   const tbl = await page.evaluate(() => { const t = document.querySelector('[role=table][aria-label^="What this app can do"]'); return t ? { rows: t.querySelectorAll('[role=row]').length, radios: t.querySelectorAll('input[type=radio]').length, checked: [...t.querySelectorAll('input[type=radio]:checked')].map((r) => r.getAttribute('aria-label')) } : null; });
   const have = apps.list().find((a) => a.id === 'sheets').tools;
@@ -216,6 +219,17 @@ try {
     ok('the file is open straight away, under its own name', (await pf.$eval('#title', (e) => e.textContent)) === 'plan.xlsx', await pf.$eval('#title', (e) => e.textContent));
     ok('the window has no menu around the app', !(await popup.evaluate(() => /Brain & memory|Health & activity/.test(document.body.innerText))));
     ok('the window is named for the file and the app', /plan\.xlsx.*Sheets/.test(await popup.title()), await popup.title());
+    // the address follows the file you open from the app's own list, and a reload comes back to that file, not to the list
+    await pf.click('#back'); await pf.waitForSelector('.file', { timeout: 10000 }); await sleep(500);
+    ok('back at the list the address is the app alone', new URL(popup.url()).pathname === '/app/sheets' && !new URL(popup.url()).search, popup.url());
+    await pf.evaluate(() => [...document.querySelectorAll('.file')].find((b) => b.querySelector('b').textContent === 'budget.xlsx').click());
+    await pf.waitForSelector('canvas', { timeout: 30000 }); await sleep(800);
+    ok('opening a file from the list puts it in the address', new URL(popup.url()).pathname === '/open/sheets' && new URL(popup.url()).searchParams.get('file') === `at:${xlsx}`, popup.url());
+    await popup.reload({ waitUntil: 'networkidle0' });
+    await popup.waitForSelector('iframe[title="Sheets"]', { timeout: 20000 });
+    const again = await (await popup.$('iframe[title="Sheets"]')).contentFrame();
+    await again.waitForSelector('canvas', { timeout: 30000 });
+    ok('a reload comes back to the same file, in the editor', (await again.$eval('#title', (e) => e.textContent)) === 'budget.xlsx' && !!(await again.$('#sheet canvas')), await again.$eval('#title', (e) => e.textContent));
     const sheetText = await call('sheet_read', { path: myfiles.pathOf(mine.id).path });
     ok('the app was given My files by opening the file, and kept its own folder', apps.list().find((a) => a.id === 'sheets').folders.some((f) => path.basename(f) === 'my-files') && apps.list().find((a) => a.id === 'sheets').folders.includes(docs));
     ok('it is the stored copy that is open', /Ship/.test(sheetText), sheetText.slice(0, 80));

@@ -55,3 +55,11 @@ test('a file the window was asked to open is passed on, and only when it looks l
     const p = pair(); const r = connect({ win: p.win }); p.fromWindow({ sqiril: 1, type: 'init', file: bad }); assert.equal((await r).file, null, JSON.stringify(bad));
   }
 });
+
+test('setFile tells the window which file the screen shows, or that it shows none', async () => {
+  const p = pair(); const ready = connect({ win: p.win }); p.fromWindow({ sqiril: 1, type: 'init' }); const s = await ready;
+  s.setFile('/home/me/Budget.xlsx'); s.setFile(null); s.setFile(''); s.setFile(42);
+  assert.deepEqual(p.sent.slice(1), [
+    { sqiril: 1, type: 'location', file: '/home/me/Budget.xlsx' }, { sqiril: 1, type: 'location', file: null }, { sqiril: 1, type: 'location', file: null }, { sqiril: 1, type: 'location', file: null },
+  ]);
+});

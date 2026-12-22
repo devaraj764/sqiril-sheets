@@ -34,6 +34,7 @@ function ensureUniver() {
 // ---- the file list: what the app was given; the screen searches, filters and sorts it -----------------------------------------------------------
 async function showList() {
   state.file = null; stopWatching(); if (state.unit && univer) { univer.univerAPI.disposeUnit(state.unit); state.unit = null; }
+  state.sqiril.setFile?.(null);
   set({ view: 'picker', title: 'Sheets', status: { text: '', bad: false }, cut: '', turns: [], sideOpen: false, charts: [], tab: 'grid' });
   setEx({ loading: true, error: '' });
   try {
@@ -162,7 +163,7 @@ async function main() {
   try { state.sqiril = await connect(); } catch (e) { document.body.textContent = String(e.message || e); return; }
   document.documentElement.classList.toggle('dark', state.sqiril.dark);
   Object.assign(actions, {
-    open: openFile, decide,
+    open: (path, name) => { state.sqiril.setFile?.(path); return openFile(path, name); }, decide,
     back: async () => { clearTimeout(saveTimer); await save(); showList(); },
     toggleSide: () => set({ sideOpen: !get().sideOpen }),
     setTab: (tab) => set({ tab }),

@@ -10,6 +10,7 @@ import * as analyze from '../office/analyze.js';
 import { findFixes, KINDS as CLEAN_KINDS } from '../office/clean.js';
 import { addChart, TYPES as CHART_TYPES } from '../office/chart.js';
 import { formatRange, mergeRange, freezePanes, NUMBER_FORMATS, MAX_CELLS as FORMAT_MAX } from '../office/format.js';
+import * as structure from '../office/structure.js';
 
 const XLSX = /\.(xlsx|xlsm)$/i;
 const SKIP = new Set(['node_modules', '.git', 'Sqiril undo', 'Deleted by Sqiril']);
@@ -249,6 +250,106 @@ export default [
       const r = freezePanes(fs.readFileSync(f), s, Number(rows), Number(cols));
       const saved = changes.saveFile(f, r.buf, { source: 'copilot', label: `freezing panes on ${s.name}` });
       return `${s.name}: ${rows || cols ? `froze the top ${rows} row${rows === 1 ? '' : 's'} and left ${cols} column${cols === 1 ? '' : 's'}` : 'unfroze the panes'}. This is change ${saved.turn}: say so if you want it undone.`;
+    },
+  },
+  {
+    name: 'sheet_sheets', destructive: true,
+    description: 'Add, rename, move or delete a sheet (a tab) of an Excel file you may edit. op "add": name, and optionally index (0 = first position). op "rename": name and to; formulas that name the sheet follow. op "move": name and index. op "delete": name; formulas that pointed at it show #REF! (a workbook needs at least one sheet). The change can be undone.',
+    inputSchema: { type: 'object', properties: { path: prop, op: { type: 'string', enum: ['add', 'rename', 'move', 'delete'] }, name: { type: 'string', description: 'The sheet\'s name (for add: the new sheet\'s name).' }, to: { type: 'string', description: 'rename: the new name.' }, index: { type: 'integer', description: 'add or move: the position, from 0.' } }, required: ['path', 'op', 'name'] },
+    run: async ({ path: p, op, name, to, index }) => {
+      const { f } = open(p); let r, what;
+      const buf = fs.readFileSync(f);
+      if (op === 'add') { r = structure.addSheet(buf, name, index); what = `added the sheet ${JSON.stringify(r.name)} at position ${r.index}`; }
+      else if (op === 'rename') { r = structure.renameSheet(buf, name, to); what = `renamed ${JSON.stringify(name)} to ${JSON.stringify(r.name)} (formulas that used the old name follow)`; }
+      else if (op === 'move') { r = structure.moveSheet(buf, name, index); what = r.changed === false ? `${JSON.stringify(name)} was already there` : `moved ${JSON.stringify(name)} to position ${index}`; }
+      else if (op === 'delete') { r = structure.deleteSheet(buf, name); what = `deleted the sheet ${JSON.stringify(name)} (formulas that pointed at it now show #REF!)`; }
+      else throw new Error('op is one of: add, rename, move, delete.');
+      if (r.changed === false) return `Nothing changed: ${what}.`;
+      const saved = changes.saveFile(f, r.buf, { source: 'copilot', label: `${op} sheet ${name}` });
+      return `In ${path.basename(f)}: ${what}. This is change ${saved.turn}: say so if you want it undone.`;
+    },
+  },
+  {
+    name: 'sheet_structure', destructive: true,
+    description: 'Insert or delete whole rows or columns of a sheet, as Excel does: what is below or to the right moves, and every formula, merged cell, column width, chart, conditional format, dropdown and named range that points at the moved cells follows (a formula that pointed at a deleted cell shows #REF!). op is insert_rows, delete_rows, insert_cols or delete_cols. at is the row number (like 5) or the column letter (like "C"); inserting puts the new rows or columns BEFORE it. count defaults to 1. The change can be undone.',
+    inputSchema: { type: 'object', properties: { path: prop, sheet: { type: 'string', description: 'The sheet\'s name. Default: the first sheet.' }, op: { type: 'string', enum: ['insert_rows', 'delete_rows', 'insert_cols', 'delete_cols'] }, at: { type: 'string', description: 'The row number, or the column letter.' }, count: { type: 'integer' } }, required: ['path', 'op', 'at'] },
+    run: async ({ path: p, sheet, op, at, count = 1 }) => {
+      const { f, wb } = open(p), m = /^(insert|delete)_(rows|cols)$/.exec(op ?? '');
+      if (!m) throw new Error('op is one of: insert_rows, delete_rows, insert_cols, delete_cols.');
+      const s = sheet ? wb.sheets.find((x) => x.name.toLowerCase() === String(sheet).toLowerCase()) : wb.sheets[0];
+      if (!s) throw new Error(`No sheet called ${JSON.stringify(sheet)}. The sheets are: ${wb.sheets.map((x) => x.name).join(', ')}.`);
+      const row = m[2] === 'rows', t = String(at).trim().toUpperCase();
+      if (row ? !/^[1-9]\d{0,6}$/.test(t) : !/^[A-Z]{1,3}$/.test(t)) throw new Error(row ? 'at is a row number like 5.' : 'at is a column letter like "C".');
+      const pos = row ? Number(t) - 1 : colOf(t), n = Number(count);
+      if (!Number.isInteger(n) || n < 1) throw new Error('count is a whole number, 1 or more.');
+      const buf = structure.changeStructure(fs.readFileSync(f), s.name, { axis: row ? 'row' : 'col', at: pos, count: n, kind: m[1] });
+      const what = `${m[1] === 'insert' ? 'inserted' : 'deleted'} ${n} ${row ? (n === 1 ? 'row' : 'rows') : (n === 1 ? 'column' : 'columns')} ${m[1] === 'insert' ? 'before' : 'from'} ${row ? `row ${t}` : `column ${t}`}`;
+      const saved = changes.saveFile(f, buf, { source: 'copilot', label: `${what} on ${s.name}` });
+      return `${s.name}: ${what}; the formulas, merged cells, widths and charts that pointed at the moved cells follow. This is change ${saved.turn}: say so if you want it undone.`;
+    },
+  },
+  {
+    name: 'sheet_sort', destructive: true,
+    description: 'Sort the rows of a range by one or more columns, moving each row\'s cells together (formulas that point at their own row follow). by is a column heading or letter, or a list of them for a tie-break (each { by, order }, order asc or desc). Numbers come before text, and blanks always last. The first row of the range is the heading row (left in place) unless header is false. The change can be undone.',
+    inputSchema: {
+      type: 'object',
+      properties: { path: prop, sheet: { type: 'string', description: 'The sheet\'s name. Default: the first sheet.' }, range: { type: 'string', description: 'The block to sort, like "A1:D20" (include the heading row).' }, by: { type: 'string', description: 'The column to sort by (its heading or letter).' }, order: { type: 'string', enum: ['asc', 'desc'] }, then: { type: 'array', items: { type: 'object', properties: { by: { type: 'string' }, order: { type: 'string', enum: ['asc', 'desc'] } }, required: ['by'] }, description: 'More columns, used when the first ones tie.' }, header: { type: 'boolean', description: 'Whether the range\'s first row is a heading row. Default true.' } },
+      required: ['path', 'range', 'by'],
+    },
+    run: async ({ path: p, sheet, range, by, order, then, header }) => {
+      const { f, wb } = open(p);
+      const s = sheet ? wb.sheets.find((x) => x.name.toLowerCase() === String(sheet).toLowerCase()) : wb.sheets[0];
+      if (!s) throw new Error(`No sheet called ${JSON.stringify(sheet)}. The sheets are: ${wb.sheets.map((x) => x.name).join(', ')}.`);
+      const t = analyze.table(s, range, header !== false), box = analyze.parseRange(range);
+      const keys = [{ by, order }, ...(Array.isArray(then) ? then : [])].map((k) => ({ col: box.c1 + analyze.pick(t, k.by, 'column'), desc: String(k.order ?? 'asc').toLowerCase() === 'desc', name: t.headers[analyze.pick(t, k.by, 'column')] }));
+      const r = structure.sortRange(fs.readFileSync(f), s.name, range, keys, header !== false);
+      if (!r.changed) return `${s.name}!${range.toUpperCase()} is already in that order. Nothing changed.`;
+      const what = `sorted ${range.toUpperCase()} by ${keys.map((k) => `${k.name} ${k.desc ? 'descending' : 'ascending'}`).join(', then ')}`;
+      const saved = changes.saveFile(f, r.buf, { source: 'copilot', label: `${what} on ${s.name}` });
+      return `${s.name}: ${what}. This is change ${saved.turn}: say so if you want it undone.`;
+    },
+  },
+  {
+    name: 'sheet_copy', destructive: true,
+    description: 'Copy or move a block of cells to another place, with their formatting. Copying a formula moves its relative references with it (like fill and paste: =B2*2 copied down one row becomes =B3*2); $absolute references stay. Moving keeps formulas as they are and makes every formula that pointed at the moved cells follow them. to is the top-left cell of the destination, like "F2". Anything already there is replaced. Moving to another sheet is not supported (copy, then clear). The change can be undone.',
+    inputSchema: { type: 'object', properties: { path: prop, sheet: { type: 'string', description: 'The sheet the cells are on. Default: the first sheet.' }, range: { type: 'string', description: 'The cells, like "A1:C5".' }, to: { type: 'string', description: 'The destination\'s top-left cell, like "F2".' }, toSheet: { type: 'string', description: 'Copy to this sheet instead (copy only).' }, move: { type: 'boolean', description: 'true moves (cuts) the cells instead of copying.' } }, required: ['path', 'range', 'to'] },
+    run: async ({ path: p, sheet, range, to, toSheet, move }) => {
+      const { f, wb } = open(p);
+      const s = sheet ? wb.sheets.find((x) => x.name.toLowerCase() === String(sheet).toLowerCase()) : wb.sheets[0];
+      if (!s) throw new Error(`No sheet called ${JSON.stringify(sheet)}. The sheets are: ${wb.sheets.map((x) => x.name).join(', ')}.`);
+      const box = analyze.parseRange(range); if (!box) throw new Error('Give a range like A1:C5.');
+      if ((box.c2 - box.c1 + 1) * (box.r2 - box.r1 + 1) > 20000) throw new Error('At most 20000 cells in one go.');
+      const buf = structure.copyRange(fs.readFileSync(f), s.name, range, toSheet, to, move === true);
+      const what = `${move === true ? 'moved' : 'copied'} ${range.toUpperCase()} to ${toSheet ? `${toSheet}!` : ''}${String(to).toUpperCase()}`;
+      const saved = changes.saveFile(f, buf, { source: 'copilot', label: `${what} on ${s.name}` });
+      return `${s.name}: ${what}. This is change ${saved.turn}: say so if you want it undone.`;
+    },
+  },
+  {
+    name: 'sheet_find', readOnly: true,
+    description: 'Find text in the cells of an Excel file (all sheets, or one sheet or a range) and list where it is, as "Sheet!A1: what is there". Matches part of a cell unless whole is true; case is ignored unless matchCase is true; formulas are searched too when formulas is true. At most 100 matches. To change what it finds, use sheet_replace.',
+    inputSchema: { type: 'object', properties: { path: prop, find: { type: 'string' }, sheet: { type: 'string', description: 'Only this sheet.' }, range: { type: 'string', description: 'Only these cells, like "A1:D20" (needs sheet).' }, matchCase: { type: 'boolean' }, whole: { type: 'boolean', description: 'The whole cell must equal the text.' }, formulas: { type: 'boolean', description: 'Also search inside formulas.' } }, required: ['path', 'find'] },
+    run: async ({ path: p, find, sheet, range, matchCase, whole, formulas }) => {
+      const { f, wb } = open(p), buf = fs.readFileSync(f), picked = sheet ? wb.sheets.filter((x) => x.name.toLowerCase() === String(sheet).toLowerCase()) : wb.sheets;
+      if (!picked.length) throw new Error(`No sheet called ${JSON.stringify(sheet)}. The sheets are: ${wb.sheets.map((x) => x.name).join(', ')}.`);
+      const lines = []; let total = 0;
+      for (const x of picked) { const r = structure.findReplace(buf, x.name, range, find, undefined, { matchCase: matchCase === true, whole: whole === true, formulas: formulas === true }); total += r.cells.length; for (const c of r.cells) if (lines.length < 100) lines.push(`${x.name}!${c.ref}: ${c.was}`); }
+      return total ? `${total} ${total === 1 ? 'match' : 'matches'} for ${JSON.stringify(find)}${total > 100 ? ' (the first 100 are listed)' : ''}:\n${lines.join('\n')}` : `No cell has ${JSON.stringify(find)}.`;
+    },
+  },
+  {
+    name: 'sheet_replace', destructive: true,
+    description: 'Find text in an Excel file\'s cells and replace it (a sheet, or all sheets; or a range). Part of a cell is replaced unless whole is true; case is ignored unless matchCase is true; formulas are changed too when formulas is true. Check what it will change first with sheet_find. The change can be undone.',
+    inputSchema: { type: 'object', properties: { path: prop, find: { type: 'string' }, replace: { type: 'string' }, sheet: { type: 'string', description: 'Only this sheet.' }, range: { type: 'string', description: 'Only these cells (needs sheet).' }, matchCase: { type: 'boolean' }, whole: { type: 'boolean' }, formulas: { type: 'boolean' } }, required: ['path', 'find', 'replace'] },
+    run: async ({ path: p, find, replace, sheet, range, matchCase, whole, formulas }) => {
+      if (typeof replace !== 'string') throw new Error('Give the text to put there (it can be empty).');
+      const { f, wb } = open(p); let buf = fs.readFileSync(f); const picked = sheet ? wb.sheets.filter((x) => x.name.toLowerCase() === String(sheet).toLowerCase()) : wb.sheets;
+      if (!picked.length) throw new Error(`No sheet called ${JSON.stringify(sheet)}. The sheets are: ${wb.sheets.map((x) => x.name).join(', ')}.`);
+      let total = 0; const shown = [];
+      for (const x of picked) { const r = structure.findReplace(buf, x.name, range, find, replace, { matchCase: matchCase === true, whole: whole === true, formulas: formulas === true }); buf = r.buf; total += r.cells.length; for (const c of r.cells) if (shown.length < 3) shown.push(`${x.name}!${c.ref} ${JSON.stringify(c.was)} → ${JSON.stringify(c.now)}`); }
+      if (!total) return `No cell has ${JSON.stringify(find)}. Nothing changed.`;
+      const saved = changes.saveFile(f, buf, { source: 'copilot', label: `replaced ${JSON.stringify(find)} with ${JSON.stringify(replace)}` });
+      return `Replaced in ${total} ${total === 1 ? 'cell' : 'cells'}, e.g. ${shown.join(', ')}. This is change ${saved.turn}: say so if you want it undone.`;
     },
   },
   {

@@ -71,6 +71,36 @@
       "changes": true
     },
     {
+      "name": "sheet_sheets",
+      "does": "Add, rename, move or delete a sheet (tab); formulas follow, and the change can be undone",
+      "changes": true
+    },
+    {
+      "name": "sheet_structure",
+      "does": "Insert or delete whole rows or columns; every formula, merged cell, chart and name that pointed at the moved cells follows. Can be undone",
+      "changes": true
+    },
+    {
+      "name": "sheet_sort",
+      "does": "Sort a range by one or more columns, moving each row's cells together; the change can be undone",
+      "changes": true
+    },
+    {
+      "name": "sheet_copy",
+      "does": "Copy or move a block of cells with their formatting; formulas follow, and the change can be undone",
+      "changes": true
+    },
+    {
+      "name": "sheet_find",
+      "does": "Find text in the cells of a file and list where it is",
+      "changes": false
+    },
+    {
+      "name": "sheet_replace",
+      "does": "Find text in the cells and replace it; the change can be undone",
+      "changes": true
+    },
+    {
       "name": "sheet_apply",
       "does": "Change cells in an Excel file in place; the change can be undone",
       "changes": true

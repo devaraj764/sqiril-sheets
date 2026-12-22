@@ -11,6 +11,11 @@ A spreadsheet editor app for [Sqiril Copilot](https://github.com/devaraj764/Sqir
 - `sheet_read`: the cells, values and formulas of a sheet or a range (`Sheet!A1: shown value   = formula`)
 - `sheet_analyze`: analyse a sheet without changing it: a profile of each column, a total by group, the biggest rows, or how two columns move together
 - `sheet_clean`: find stray spaces, numbers stored as text and inconsistent spellings, and propose the fixes (nothing is changed until `sheet_apply` writes them)
+- `sheet_sheets`: add, rename, move or delete a sheet; formulas that name it follow
+- `sheet_structure`: insert or delete rows and columns; every formula, merge, width, chart and name that pointed at the moved cells follows
+- `sheet_sort`: sort a range by one or more columns
+- `sheet_copy`: copy or move a block of cells; copied formulas keep their relative references right
+- `sheet_find`, `sheet_replace`: find text, and replace it
 - `sheet_format`: bold, colours, fills, number formats, borders, alignment and merged cells
 - `sheet_freeze`: freeze the top rows and left columns
 - `sheet_chart`: add a real Excel chart (column, bar, line, pie or scatter) from a range; it opens in Excel too, and the change can be undone

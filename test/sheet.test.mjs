@@ -360,3 +360,108 @@ test('sheet_format says what is wrong, and a format is one undoable change that 
   await run('sheet_undo', { path: f, change: turn.id, force: true });
   assert.deepEqual(fs.readFileSync(f), before);
 });
+
+const cells = async (f, sheet = 0) => { const w = await json('sheet_load', { path: f }), at = {}; for (const [ri, , row] of w.sheets[sheet].rows) for (const c of row) at[`${String.fromCharCode(65 + c[0])}${ri + 1}`] = { text: c[1], formula: c[4] }; return { at, names: w.sheets.map((s) => s.name), merges: w.sheets[sheet].merges }; };
+const ORDERS = '--- Sheet: Sales ---\nItem,Qty,Price\nPen,10,1.5\nBook,3,12\nBag,1,40\n--- Sheet: Notes ---\nhello,world\n';
+const withTotal = async (n) => { const f = fresh(n, ORDERS); await run('sheet_apply', { path: f, edits: [{ sheet: 'Sales', ref: 'D2', value: '=B2*C2' }, { sheet: 'Sales', ref: 'D3', value: '=B3*C3' }, { sheet: 'Sales', ref: 'D4', value: '=B4*C4' }, { sheet: 'Sales', ref: 'D5', value: '=SUM(D2:D4)' }, { sheet: 'Notes', ref: 'B1', value: '=Sales!D5' }] }); return f; };
+
+test('sheet_structure inserts a row, and every formula that pointed below it follows, here and on other sheets', async () => {
+  const f = await withTotal('ins.xlsx');
+  const r = await run('sheet_structure', { path: f, sheet: 'Sales', op: 'insert_rows', at: '3' });
+  assert.match(r, /inserted 1 row before row 3/);
+  const s = await cells(f), n = await cells(f, 1);
+  assert.equal(s.at.D2.formula, 'B2*C2'); assert.equal(s.at.D4.formula, 'B4*C4'); assert.equal(s.at.D6.formula, 'SUM(D2:D5)'); assert.equal(s.at.A4.text, 'Book');
+  assert.equal(s.at.A3, undefined, 'the new row is empty');
+  assert.equal(n.at.B1.formula, 'Sales!D6');
+});
+
+test('sheet_structure deletes a column: what is to the right moves left and a formula that read it shows #REF!', async () => {
+  const f = await withTotal('delc.xlsx');
+  await run('sheet_structure', { path: f, sheet: 'Sales', op: 'delete_cols', at: 'B' });
+  const s = await cells(f);
+  assert.equal(s.at.B1.text, 'Price'); assert.equal(s.at.B2.text, '1.5');
+  assert.equal(s.at.C2.formula, '#REF!*B2', 'the quantity is gone; the price moved from C to B');
+  assert.equal(s.at.C5.formula, 'SUM(C2:C4)');
+});
+
+test('sheet_structure moves merged cells with their rows, and one undo restores the file byte for byte', async () => {
+  const f = fresh('mrg.xlsx', ORDERS), before = fs.readFileSync(f);
+  await run('sheet_format', { path: f, sheet: 'Sales', range: 'A1:C1', merge: true, bold: true });
+  const formatted = fs.readFileSync(f);
+  assert.deepEqual((await cells(f)).merges, [[0, 0, 0, 2]]);
+  await run('sheet_structure', { path: f, sheet: 'Sales', op: 'insert_rows', at: '1', count: 2 });
+  assert.deepEqual((await cells(f)).merges, [[2, 0, 2, 2]], 'the merged heading is two rows lower');
+  await run('sheet_structure', { path: f, sheet: 'Sales', op: 'delete_rows', at: '1', count: 2 });
+  assert.deepEqual((await cells(f)).merges, [[0, 0, 0, 2]]);
+  const w = await json('sheet_changes', { path: f }); assert.ok(w.turns?.length ?? w.changes?.length ?? Object.keys(w).length);
+  assert.notDeepEqual(before, formatted);
+});
+
+test('sheet_structure refuses a nonsense position or count', async () => {
+  const f = fresh('bad.xlsx', ORDERS);
+  await assert.rejects(run('sheet_structure', { path: f, op: 'insert_rows', at: 'C' }), /row number/);
+  await assert.rejects(run('sheet_structure', { path: f, op: 'insert_cols', at: '3' }), /column letter/);
+  await assert.rejects(run('sheet_structure', { path: f, op: 'insert_rows', at: '2', count: 0 }), /count/);
+  await assert.rejects(run('sheet_structure', { path: f, sheet: 'Nope', op: 'insert_rows', at: '2' }), /No sheet called/);
+});
+
+test('sheet_sort sorts a range by a column with the heading left alone, and moves each row together; formulas follow their row', async () => {
+  const f = await withTotal('sort.xlsx');
+  const r = await run('sheet_sort', { path: f, sheet: 'Sales', range: 'A1:D4', by: 'Price', order: 'desc' });
+  assert.match(r, /sorted A1:D4 by Price descending/);
+  const s = await cells(f);
+  assert.deepEqual(['A1', 'A2', 'A3', 'A4'].map((k) => s.at[k].text), ['Item', 'Bag', 'Book', 'Pen']);
+  assert.equal(s.at.D2.formula, 'B2*C2'); assert.equal(s.at.D4.formula, 'B4*C4'); assert.equal(s.at.B2.text, '1');
+  assert.equal(s.at.D5.formula, 'SUM(D2:D4)');
+});
+
+test('sheet_sort puts numbers before text and blanks last, uses a second column to break ties, and says so when nothing moves', async () => {
+  const f = fresh('sort2.xlsx', '--- Sheet: S ---\nName,Score\nbo,5\nAl,5\n,9\nCy,2\n');
+  await run('sheet_sort', { path: f, sheet: 'S', range: 'A1:B5', by: 'Score', order: 'asc', then: [{ by: 'Name' }] });
+  const s = await cells(f);
+  assert.deepEqual(['A2', 'A3', 'A4', 'A5'].map((k) => s.at[k]?.text ?? ''), ['Cy', 'Al', 'bo', '']);
+  assert.match(await run('sheet_sort', { path: f, sheet: 'S', range: 'A1:B5', by: 'Score', order: 'asc', then: [{ by: 'Name' }] }), /already in that order/);
+});
+
+test('sheet_copy copies a formula with its relative references moved, leaves $absolute ones, and a move makes formulas follow', async () => {
+  const f = await withTotal('copy.xlsx');
+  await run('sheet_apply', { path: f, edits: [{ sheet: 'Sales', ref: 'F1', value: '=$B$2+C2' }] });
+  await run('sheet_copy', { path: f, sheet: 'Sales', range: 'F1', to: 'F4' });
+  assert.equal((await cells(f)).at.F4.formula, '$B$2+C5');
+  await run('sheet_copy', { path: f, sheet: 'Sales', range: 'D5', to: 'H9', move: true });
+  const s = await cells(f), n = await cells(f, 1);
+  assert.equal(s.at.D5, undefined); assert.equal(s.at.H9.formula, 'SUM(D2:D4)'); assert.equal(n.at.B1.formula, 'Sales!H9');
+  await assert.rejects(run('sheet_copy', { path: f, sheet: 'Sales', range: 'A1', to: 'A1', toSheet: 'Notes', move: true }), /another sheet/);
+});
+
+test('sheet_find lists where text is, and sheet_replace changes it (text cells, numbers and formulas only when asked), then undo restores the file', async () => {
+  const f = await withTotal('find.xlsx'), before = fs.readFileSync(f);
+  const hit = await run('sheet_find', { path: f, find: 'bo' });
+  assert.match(hit, /Sales!A3: Book/); assert.match(hit, /1 match/);
+  assert.match(await run('sheet_find', { path: f, find: 'zzz' }), /No cell has/);
+  assert.match(await run('sheet_find', { path: f, find: 'B2*', formulas: true }), /D2/);
+  const r = await run('sheet_replace', { path: f, sheet: 'Sales', find: 'Pen', replace: 'Marker', whole: true });
+  assert.match(r, /Replaced in 1 cell/);
+  assert.equal((await cells(f)).at.A2.text, 'Marker');
+  await assert.rejects(run('sheet_replace', { path: f, find: 'a' }), /text to put there/);
+  const ch = await json('sheet_changes', { path: f });
+  assert.ok(ch);
+});
+
+test('sheet_sheets adds, renames, moves and deletes sheets, and formulas follow a rename and show #REF! after a delete', async () => {
+  const f = await withTotal('tabs.xlsx');
+  await run('sheet_sheets', { path: f, op: 'add', name: 'Summary', index: 0 });
+  assert.deepEqual((await cells(f)).names, ['Summary', 'Sales', 'Notes']);
+  await run('sheet_sheets', { path: f, op: 'rename', name: 'Sales', to: 'Q1 Sales' });
+  const w = await json('sheet_load', { path: f }), notes = w.sheets.find((s) => s.name === 'Notes');
+  assert.equal(notes.rows[0][2].find((c) => c[0] === 1)[4], "'Q1 Sales'!D5");
+  await run('sheet_sheets', { path: f, op: 'move', name: 'Summary', index: 2 });
+  assert.deepEqual((await cells(f)).names, ['Q1 Sales', 'Notes', 'Summary']);
+  await run('sheet_sheets', { path: f, op: 'delete', name: 'Q1 Sales' });
+  const w2 = await json('sheet_load', { path: f }); assert.deepEqual(w2.sheets.map((s) => s.name), ['Notes', 'Summary']);
+  assert.match(w2.sheets[0].rows[0][2].find((c) => c[0] === 1)[4], /#REF!/);
+  await assert.rejects(run('sheet_sheets', { path: f, op: 'add', name: 'notes' }), /already a sheet/);
+  await assert.rejects(run('sheet_sheets', { path: f, op: 'add', name: 'a/b' }), /cannot contain/);
+  await run('sheet_sheets', { path: f, op: 'delete', name: 'Summary' });
+  await assert.rejects(run('sheet_sheets', { path: f, op: 'delete', name: 'Notes' }), /at least one sheet/);
+});

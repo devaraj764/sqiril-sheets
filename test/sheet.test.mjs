@@ -293,3 +293,70 @@ test('sheet_clean leaves formulas and free text alone, can be limited to some ki
   await assert.rejects(run('sheet_clean', { path: f, kinds: ['nonsense'] }), /kinds is any of: trim, numbers, spelling/);
   await assert.rejects(run('sheet_clean', { path: f, sheet: 'Nope' }), /No sheet called "Nope"/);
 });
+
+const GRID = '--- Sheet: Sheet1 ---\nItem,Qty,Price\nPen,10,1.5\nBook,3,12\nBag,1,40\n';
+const look = async (f) => { const w = await json('sheet_load', { path: f }), at = {}; for (const [ri, , row] of w.sheets[0].rows) for (const c of row) at[`${String.fromCharCode(65 + c[0])}${ri + 1}`] = { ...w.styles[c[2]], text: c[1], held: c[5], code: c[6] }; return { at, merges: w.sheets[0].merges }; };
+
+test('sheet_format makes a header bold with a fill and colour, even in a file that had no styles, and leaves the values alone', async () => {
+  const f = fresh('fm1.xlsx', GRID);
+  const r = await run('sheet_format', { path: f, range: 'A1:C1', bold: true, fill: 'light blue', color: '#1F3864' });
+  assert.match(r, /Sheet1!A1:C1: formatted 3 cells\. This is change/);
+  const { at } = await look(f);
+  for (const c of ['A1', 'B1', 'C1']) { assert.equal(at[c].b, 1, c); assert.equal(at[c].bg.toLowerCase(), '#ddebf7'); assert.equal(at[c].c.toLowerCase(), '#1f3864'); }
+  assert.equal(at.A2.b, undefined); assert.equal(at.A1.held, 'Item'); assert.equal(at.B2.held, 10);
+  const z = await parts(f);
+  assert.ok(wellFormed(z['xl/styles.xml'].toString('utf8'))); assert.match(z['[Content_Types].xml'].toString('utf8'), /styles\+xml/); assert.match(z['xl/_rels/workbook.xml.rels'].toString('utf8'), /relationships\/styles/);
+});
+
+test('formatting adds to a cell\'s look instead of replacing it, and number formats show in the value', async () => {
+  const f = fresh('fm2.xlsx', GRID);
+  await run('sheet_format', { path: f, range: 'C2:C4', numberFormat: 'currency' });
+  await run('sheet_format', { path: f, range: 'C2:C4', bold: true, align: 'center', italic: true });
+  await run('sheet_format', { path: f, range: 'B2:B4', numberFormat: '0.0%' });
+  const { at } = await look(f);
+  assert.equal(at.C3.text, '$12.00'); assert.equal(at.C3.code, '$#,##0.00'); assert.equal(at.C3.b, 1); assert.equal(at.C3.i, 1); assert.equal(at.C3.h, 'center'); assert.equal(at.C3.held, 12);
+  assert.equal(at.B2.code, '0.0%'); assert.equal(at.B2.text, '1000.0%');
+  const z = await parts(f), styles = z['xl/styles.xml'].toString('utf8');
+  assert.equal((styles.match(/<numFmt /g) ?? []).length, 2); assert.ok(wellFormed(styles));
+});
+
+test('borders: outer puts a line only round the edge, and none takes them off', async () => {
+  const f = fresh('fm3.xlsx', GRID);
+  await run('sheet_format', { path: f, range: 'A1:C4', border: 'outer', borderStyle: 'medium', borderColor: 'red' });
+  let { at } = await look(f);
+  assert.ok(at.A1.bt && at.A1.bl && !at.A1.bb && !at.A1.br, 'the top-left corner has a top and a left');
+  assert.ok(at.C4.bb && at.C4.br && !at.C4.bt && !at.C4.bl, 'the bottom-right corner has a bottom and a right');
+  assert.ok(!at.B2.bt && !at.B2.bb && !at.B2.bl && !at.B2.br, 'an inside cell has none');
+  await run('sheet_format', { path: f, range: 'A1:C4', border: 'all' });
+  ({ at } = await look(f)); assert.ok(at.B2.bt && at.B2.bb && at.B2.bl && at.B2.br);
+  await run('sheet_format', { path: f, range: 'A1:C4', border: 'none' });
+  ({ at } = await look(f)); assert.ok(!at.B2.bt && !at.A1.bt && !at.C4.br);
+});
+
+test('sheet_format merges and unmerges, refuses overlaps, and sheet_freeze freezes the heading row', async () => {
+  const f = fresh('fm4.xlsx', GRID);
+  assert.match(await run('sheet_format', { path: f, range: 'A6:C6', merge: true }), /merged/);
+  assert.deepEqual((await look(f)).merges, [[5, 0, 5, 2]]);
+  await assert.rejects(run('sheet_format', { path: f, range: 'B6:C7', merge: true }), /overlaps merged cells \(A6:C6\)/);
+  assert.match(await run('sheet_format', { path: f, range: 'A6:C6', merge: false }), /unmerged/);
+  assert.deepEqual((await look(f)).merges, []);
+  assert.match(await run('sheet_freeze', { path: f, rows: 1, cols: 1 }), /froze the top 1 row and left 1 column/);
+  let sheet = (await parts(f))['xl/worksheets/sheet1.xml'].toString('utf8');
+  assert.match(sheet, /<pane xSplit="1" ySplit="1" topLeftCell="B2" activePane="bottomRight" state="frozen"\/>/); assert.ok(wellFormed(sheet));
+  await run('sheet_freeze', { path: f, rows: 0, cols: 0 });
+  sheet = (await parts(f))['xl/worksheets/sheet1.xml'].toString('utf8'); assert.ok(!/<pane /.test(sheet)); assert.ok(wellFormed(sheet));
+});
+
+test('sheet_format says what is wrong, and a format is one undoable change that leaves the file as it was', async () => {
+  const f = fresh('fm5.xlsx', GRID), before = fs.readFileSync(f);
+  await assert.rejects(run('sheet_format', { path: f, range: 'A1:C1' }), /Say what to change/);
+  await assert.rejects(run('sheet_format', { path: f, range: 'A1:C1', color: 'puce' }), /"puce" is not a colour/);
+  await assert.rejects(run('sheet_format', { path: f, range: 'A1:C1', align: 'middle' }), /align is left, center, right or justify/);
+  await assert.rejects(run('sheet_format', { path: f, range: 'A1:Z1000', bold: true }), /format at most 5000 at a time/);
+  await assert.rejects(run('sheet_format', { path: f, range: 'A1-C1', bold: true }), /not a range like A1:D20/);
+  assert.deepEqual(fs.readFileSync(f), before);
+  await run('sheet_format', { path: f, range: 'A1:C4', bold: true, border: 'all' });
+  const turn = (await json('sheet_changes', { path: f })).turns[0];
+  await run('sheet_undo', { path: f, change: turn.id, force: true });
+  assert.deepEqual(fs.readFileSync(f), before);
+});

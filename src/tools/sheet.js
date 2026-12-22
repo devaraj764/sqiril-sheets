@@ -9,6 +9,7 @@ import { workbook } from '../office/xlsx-view.js';
 import * as analyze from '../office/analyze.js';
 import { findFixes, KINDS as CLEAN_KINDS } from '../office/clean.js';
 import { addChart, TYPES as CHART_TYPES } from '../office/chart.js';
+import { formatRange, mergeRange, freezePanes, NUMBER_FORMATS, MAX_CELLS as FORMAT_MAX } from '../office/format.js';
 
 const XLSX = /\.(xlsx|xlsm)$/i;
 const SKIP = new Set(['node_modules', '.git', 'Sqiril undo', 'Deleted by Sqiril']);
@@ -205,6 +206,49 @@ export default [
       const r = addChart(fs.readFileSync(f), s, { type, title, categories: cats, series: list, at });
       const saved = changes.saveFile(f, r.buf, { source: 'copilot', label: `${title ? `chart "${title}"` : 'a chart'} on ${s.name}` });
       return `Added ${r.name} (${type}${title ? `, "${title}"` : ''}) to ${s.name} in ${path.basename(f)}, at ${at.toUpperCase()}. This is change ${saved.turn}: say so if you want it undone.`;
+    },
+  },
+  {
+    name: 'sheet_format', destructive: true,
+    description: 'Change how cells look, not what they hold: bold, italic, underline, strike, color (text colour), fill (background colour, false to clear), size, font, numberFormat (general, number, integer, currency, percent, percent0, date, datetime, time, text, or a format code like "0.0%"), align (left, center, right, justify), valign (top, center, bottom), wrap, and border (all, outer, inner, none, top, bottom, left, right; with borderStyle thin, medium, thick, dashed, dotted, double and borderColor). Colours are names like red or light blue, or hex like #1F77B4. Give range like "A1:D1" (at most 5000 cells at a time) and only what to change: the rest of a cell\'s look stays. merge: true merges the range into one cell (the top-left value stays), false unmerges it. The change can be undone.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: prop, sheet: { type: 'string', description: 'The sheet\'s name. Default: the first sheet.' }, range: { type: 'string', description: 'The cells, like "A1:D1".' },
+        bold: { type: 'boolean' }, italic: { type: 'boolean' }, underline: { type: 'boolean' }, strike: { type: 'boolean' }, wrap: { type: 'boolean' },
+        color: { type: 'string' }, fill: { anyOf: [{ type: 'string' }, { type: 'boolean' }] }, size: { type: 'number' }, font: { type: 'string' },
+        numberFormat: { type: 'string', description: `One of ${Object.keys(NUMBER_FORMATS).join(', ')}, or a format code.` },
+        align: { type: 'string', enum: ['left', 'center', 'right', 'justify'] }, valign: { type: 'string', enum: ['top', 'center', 'bottom'] },
+        border: { type: 'string', enum: ['all', 'outer', 'inner', 'none', 'top', 'bottom', 'left', 'right'] }, borderStyle: { type: 'string' }, borderColor: { type: 'string' },
+        merge: { type: 'boolean', description: 'true merges the range, false unmerges it.' },
+      },
+      required: ['path', 'range'],
+    },
+    run: async ({ path: p, sheet, range, merge, ...look }) => {
+      const { f, wb } = open(p);
+      const s = sheet ? wb.sheets.find((x) => x.name.toLowerCase() === String(sheet).toLowerCase()) : wb.sheets[0];
+      if (!s) throw new Error(`No sheet called ${JSON.stringify(sheet)}. The sheets are: ${wb.sheets.map((x) => x.name).join(', ')}.`);
+      const keys = ['bold', 'italic', 'underline', 'strike', 'wrap', 'color', 'fill', 'size', 'font', 'numberFormat', 'align', 'valign', 'border'];
+      const styled = keys.some((k) => look[k] !== undefined);
+      if (!styled && merge === undefined) throw new Error('Say what to change: bold, italic, underline, strike, color, fill, size, font, numberFormat, align, valign, wrap, border, or merge.');
+      let buf = fs.readFileSync(f), did = [], cells = 0;
+      if (styled) { const r = formatRange(buf, s, range, look); buf = r.buf; cells = r.cells; did.push(`formatted ${cells} ${cells === 1 ? 'cell' : 'cells'}`); }
+      if (merge !== undefined) { const r = mergeRange(buf, s, range, merge === true); buf = r.buf; did.push(r.changed === false ? 'nothing was merged there' : merge === true ? 'merged' : 'unmerged'); }
+      const saved = changes.saveFile(f, buf, { source: 'copilot', label: `formatting ${range} on ${s.name}` });
+      return `${s.name}!${range.toUpperCase()}: ${did.join(' and ')}. This is change ${saved.turn}: say so if you want it undone.`;
+    },
+  },
+  {
+    name: 'sheet_freeze', destructive: true,
+    description: 'Freeze the top rows and left columns of a sheet so they stay in view when scrolling (rows 1 freezes the heading row; rows 0 and cols 0 unfreezes). The change can be undone.',
+    inputSchema: { type: 'object', properties: { path: prop, sheet: { type: 'string', description: 'The sheet\'s name. Default: the first sheet.' }, rows: { type: 'integer', description: 'How many top rows to freeze.' }, cols: { type: 'integer', description: 'How many left columns to freeze.' } }, required: ['path'] },
+    run: async ({ path: p, sheet, rows = 0, cols = 0 }) => {
+      const { f, wb } = open(p);
+      const s = sheet ? wb.sheets.find((x) => x.name.toLowerCase() === String(sheet).toLowerCase()) : wb.sheets[0];
+      if (!s) throw new Error(`No sheet called ${JSON.stringify(sheet)}. The sheets are: ${wb.sheets.map((x) => x.name).join(', ')}.`);
+      const r = freezePanes(fs.readFileSync(f), s, Number(rows), Number(cols));
+      const saved = changes.saveFile(f, r.buf, { source: 'copilot', label: `freezing panes on ${s.name}` });
+      return `${s.name}: ${rows || cols ? `froze the top ${rows} row${rows === 1 ? '' : 's'} and left ${cols} column${cols === 1 ? '' : 's'}` : 'unfroze the panes'}. This is change ${saved.turn}: say so if you want it undone.`;
     },
   },
   {

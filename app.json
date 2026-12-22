@@ -61,6 +61,16 @@
       "changes": true
     },
     {
+      "name": "sheet_format",
+      "does": "Change how cells look (bold, colours, fills, number formats, borders, alignment) and merge cells; the change can be undone",
+      "changes": true
+    },
+    {
+      "name": "sheet_freeze",
+      "does": "Freeze the top rows and left columns of a sheet so they stay in view; the change can be undone",
+      "changes": true
+    },
+    {
       "name": "sheet_apply",
       "does": "Change cells in an Excel file in place; the change can be undone",
       "changes": true

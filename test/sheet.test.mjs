@@ -193,3 +193,64 @@ test('sheet_analyze sees the calculated value of a formula the Copilot just wrot
   assert.match(await run('sheet_analyze', { path: f, op: 'profile' }), /B "Units": 4 filled, 0 blank\. Numbers: .*sum 120/);
   assert.match(await run('sheet_read', { path: f, range: 'B5' }), /Sheet1!B5: 60 {3}= B2\+B3\+B4/);
 });
+
+const wellFormed = (xml) => { const st = []; for (const m of xml.matchAll(/<(\/?)([A-Za-z][\w:.-]*)\b[^>]*?(\/?)>/g)) { if (m[3]) continue; if (m[1]) { if (st.pop() !== m[2]) return false; } else st.push(m[2]); } return st.length === 0; };
+const SALES2 = '--- Sheet: Sheet1 ---\nMonth,North,South\nJan,10,5\nFeb,20,15\nMar,30,25\n';
+const parts = async (f) => { const { unzip } = await import('../src/office/extract.js'); return unzip(fs.readFileSync(f), () => true); };
+
+test('sheet_chart adds a real chart: the right parts, well-formed XML, and the data untouched', async () => {
+  const f = fresh('ch1.xlsx', SALES2), before = (await parts(f))['xl/worksheets/sheet1.xml'].toString('utf8');
+  const msg = await run('sheet_chart', { path: f, type: 'column', title: 'Sales by month', range: 'A1:C4' });
+  assert.match(msg, /Added Chart 1 \(column, "Sales by month"\) to Sheet1 in ch1\.xlsx, at E1/);
+  const z = await parts(f);
+  for (const n of ['xl/charts/chart1.xml', 'xl/drawings/drawing1.xml', 'xl/drawings/_rels/drawing1.xml.rels', 'xl/worksheets/_rels/sheet1.xml.rels']) assert.ok(z[n], n);
+  for (const n of ['xl/charts/chart1.xml', 'xl/drawings/drawing1.xml', 'xl/worksheets/sheet1.xml', '[Content_Types].xml']) assert.ok(wellFormed(z[n].toString('utf8')), `${n} is well-formed`);
+  assert.match(z['[Content_Types].xml'].toString('utf8'), /\/xl\/charts\/chart1\.xml" ContentType="application\/vnd\.openxmlformats-officedocument\.drawingml\.chart\+xml"/);
+  const sheet = z['xl/worksheets/sheet1.xml'].toString('utf8');
+  assert.match(sheet, /<drawing r:id="rId1"\/>/); assert.match(sheet, /<worksheet xmlns:r=/);
+  assert.equal(sheet.replace(/<drawing r:id="rId1"\/>/, '').replace(/<worksheet xmlns:r="[^"]*"/, '<worksheet'), before.replace(/<worksheet xmlns:r="[^"]*"/, '<worksheet'));
+  const c = z['xl/charts/chart1.xml'].toString('utf8');
+  assert.match(c, /<c:f>Sheet1!\$B\$2:\$B\$4<\/c:f>/); assert.match(c, /<c:f>Sheet1!\$A\$2:\$A\$4<\/c:f>/); assert.match(c, /<c:v>Sales by month<\/c:v>|<a:t>Sales by month<\/a:t>/);
+});
+
+test('a chart is read back as data for the editor, follows changed cells, and a second chart shares the sheet\'s drawing', async () => {
+  const f = fresh('ch2.xlsx', SALES2);
+  await run('sheet_chart', { path: f, type: 'line', title: 'Trend', categories: 'A2:A4', series: [{ name: 'North', values: 'B2:B4' }, { name: 'South', values: 'C2:C4' }] });
+  await run('sheet_chart', { path: f, type: 'pie', title: 'North share', categories: 'A2:A4', series: [{ name: 'North', values: 'B2:B4' }], at: 'E20' });
+  const z = await parts(f);
+  assert.ok(z['xl/charts/chart2.xml']); assert.equal(Object.keys(z).filter((n) => /^xl\/drawings\/drawing\d+\.xml$/.test(n)).length, 1);
+  assert.equal((z['xl/drawings/drawing1.xml'].toString('utf8').match(/<xdr:twoCellAnchor>/g) ?? []).length, 2);
+  await run('sheet_apply', { path: f, edits: [{ sheet: 'Sheet1', ref: 'B3', value: '99' }] });
+  const w = await json('sheet_load', { path: f }), charts = w.sheets[0].charts;
+  assert.deepEqual(charts.map((c) => [c.type, c.title]), [['line', 'Trend'], ['pie', 'North share']]);
+  assert.deepEqual(charts[0].labels, ['Jan', 'Feb', 'Mar']); assert.deepEqual(charts[0].series, [{ name: 'North', values: [10, 99, 30] }, { name: 'South', values: [5, 15, 25] }]);
+});
+
+test('sheet_chart says what is wrong instead of writing a broken chart, and is one undoable change', async () => {
+  const f = fresh('ch3.xlsx', SALES2), before = fs.readFileSync(f);
+  await assert.rejects(run('sheet_chart', { path: f, type: 'donut', range: 'A1:C4' }), /type is one of: column, bar, line, pie, scatter/);
+  await assert.rejects(run('sheet_chart', { path: f, type: 'column' }), /Give a range, or categories and series/);
+  await assert.rejects(run('sheet_chart', { path: f, type: 'column', range: 'A1:A4' }), /label column, at least one more column/);
+  await assert.rejects(run('sheet_chart', { path: f, type: 'column', categories: 'A2:A3', series: [{ values: 'B2:B4' }] }), /has 3 cells but A2:A3 has 2/);
+  await assert.rejects(run('sheet_chart', { path: f, type: 'column', categories: 'A2:A4', series: [{ values: 'A2:A4' }] }), /no numbers in A2:A4/);
+  await assert.rejects(run('sheet_chart', { path: f, type: 'scatter', series: [{ values: 'B2:B4' }] }), /scatter chart needs categories/);
+  assert.deepEqual(fs.readFileSync(f), before);
+  await run('sheet_chart', { path: f, type: 'bar', range: 'A1:C4' });
+  const turn = (await json('sheet_changes', { path: f })).turns[0]; // saves close together in one folder are one change, named by its first
+  assert.match(turn.label, /chart/);
+  await run('sheet_undo', { path: f, change: turn.id, force: true });
+  assert.deepEqual(fs.readFileSync(f), before);
+});
+
+test('LibreOffice opens a workbook with each kind of chart and draws them', { skip: !fs.existsSync('/usr/bin/soffice') }, async () => {
+  const { spawnSync } = await import('node:child_process');
+  const f = fresh('ch4.xlsx', SALES2);
+  for (const type of ['column', 'bar', 'line', 'pie']) await run('sheet_chart', { path: f, type, title: type, range: 'A1:C4', at: type === 'pie' ? 'A12' : undefined });
+  await run('sheet_chart', { path: f, type: 'scatter', title: 'scatter', categories: 'B2:B4', series: [{ name: 'South', values: 'C2:C4' }], at: 'K1' });
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'lo-')), prof = fs.mkdtempSync(path.join(os.tmpdir(), 'lo-prof-'));
+  const r = spawnSync('/usr/bin/soffice', [`-env:UserInstallation=file://${prof}`, '--headless', '--convert-to', 'pdf', '--outdir', out, f], { encoding: 'utf8', timeout: 120000 });
+  const pdf = path.join(out, 'ch4.pdf');
+  assert.ok(fs.existsSync(pdf), `LibreOffice made no PDF: ${r.stderr}`);
+  assert.ok(fs.statSync(pdf).size > 20000, 'the PDF has the drawn charts in it (a sheet of plain cells is far smaller)');
+  fs.rmSync(out, { recursive: true, force: true }); fs.rmSync(prof, { recursive: true, force: true });
+});

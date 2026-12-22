@@ -25,7 +25,9 @@ button:hover { border-color: var(--accent); }
 .file .txt { display: grid; gap: 2px; min-width: 0; } .file b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file span.muted { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .empty { grid-column: 1 / -1; padding: 28px 12px; text-align: center; }
-#book { flex: 1; min-width: 0; } #sheet { width: 100%; height: 100%; }
+#book { flex: 1; min-width: 0; display: flex; flex-direction: column; } #sheet { width: 100%; flex: 1; min-height: 0; }
+#charts { flex: none; max-height: 46%; overflow: auto; border-top: 1px solid var(--line); padding: 6px 12px 10px; } #charts summary { cursor: pointer; font-size: 13px; font-weight: 600; padding: 4px 0; }
+#chartList { display: flex; gap: 12px; overflow-x: auto; padding-top: 6px; } .chart { flex: none; width: min(440px, 88%); margin: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 12px; } .chart figcaption { margin: 2px 0 0; text-align: right; }
 #changesBtn { font-size: 12px; padding: 4px 10px; } #changesBtn[aria-expanded=true] { border-color: var(--accent); }
 #side { width: 300px; flex: none; padding: 12px; border-left: 1px solid var(--line); overflow: auto; }
 .muted { color: var(--muted); font-size: 12px; margin: 4px 0; }

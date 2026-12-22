@@ -113,6 +113,17 @@ try {
   await frame.waitForFunction(() => !document.querySelector('#changes .turn'), { timeout: 12000 });
   ok('Keep makes it final', /Notes!A1: kept/.test(await call('sheet_read', { path: xlsx, sheet: 'Notes' })));
 
+  // the Copilot adds a chart: it appears under the grid, drawn from the file's cells
+  await call('sheet_chart', { path: xlsx, sheet: 'Budget', type: 'column', title: 'Costs', range: 'A1:B3' });
+  await frame.waitForFunction(() => { const c = document.querySelector('#charts'); return c && !c.hidden && c.querySelector('svg'); }, { timeout: 12000 });
+  const chart = await frame.$eval('#charts', (e) => ({ head: e.querySelector('summary').textContent, svg: e.querySelectorAll('svg').length, bars: e.querySelectorAll('svg title').length, text: e.querySelector('svg').textContent }));
+  ok('a chart the Copilot adds is drawn under the grid, with its title and one bar per cost', chart.head === 'Charts (1)' && chart.svg === 1 && chart.bars === 2 && /Costs/.test(chart.text), JSON.stringify(chart).slice(0, 160));
+  await sleep(400); await page.screenshot({ path: path.join(OUT, '3b-chart.png') });
+  await frame.waitForFunction(() => document.querySelector('#changes .turn'), { timeout: 12000 });
+  await frame.evaluate(() => [...document.querySelectorAll('#changes button')].find((b) => b.textContent === 'Undo').click());
+  await frame.waitForFunction(() => document.querySelector('#charts').hidden, { timeout: 12000 });
+  ok('Undo takes the chart away again', true);
+
   // the window and the sandbox
   const blocked = await frame.evaluate(async () => { try { await fetch('https://example.com/', { mode: 'no-cors' }); return false; } catch { return true; } });
   ok('the frame cannot reach the network', blocked);

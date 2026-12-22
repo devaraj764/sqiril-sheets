@@ -6,6 +6,7 @@ import sheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US';
 import { connect } from '../src/sdk/screen.js';
 import { ago, cleanName, dirOf, folders as foldersOf, select, sizeLabel } from './explorer.js';
 import { toWorkbook } from './convert.js';
+import { chartSvg } from './charts.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); for (const k of kids) e.append(k); return e; };
@@ -59,6 +60,14 @@ async function showList() {
 // ---- the workbook ------------------------------------------------------------------------------------------------------------------------
 function heldOf(cell) { return cell[4] ? `=${cell[4]}` : cell[5] === undefined || cell[5] === null ? '' : String(cell[5]); }
 
+/** The charts of every sheet, under the grid. They come from the file, so one the Copilot just added shows up here, and one changes when its cells do. */
+function paintCharts(load) {
+  const all = load.sheets.flatMap((s) => (s.charts ?? []).map((c) => ({ sheet: s.name, ...c })));
+  $('charts').hidden = !all.length;
+  $('chartsHead').textContent = `Charts (${all.length})`;
+  $('chartList').replaceChildren(...all.map((c) => { const card = el('figure', { className: 'chart' }), cap = el('figcaption', { className: 'muted', textContent: load.sheets.length > 1 ? c.sheet : '' }); card.innerHTML = chartSvg(c); card.append(cap); return card; }));
+}
+
 async function render(load, highlights, activeName) {
   suppress = true;
   try {
@@ -69,6 +78,7 @@ async function render(load, highlights, activeName) {
     state.baseline = new Map();
     for (const s of load.sheets) for (const [ri, , row] of s.rows) for (const c of row) state.baseline.set(`${s.name}!${refOf(c[0], ri)}`, heldOf(c));
   } finally { setTimeout(() => { suppress = false; }, 50); }
+  paintCharts(load);
   const cut = load.sheets.filter((s) => s.cut).map((s) => s.name);
   $('cut').textContent = cut.length ? `Only the first rows and columns of ${cut.join(', ')} are shown. Your edits are still saved cell by cell.` : '';
   $('cut').hidden = !cut.length;
@@ -168,7 +178,7 @@ function renderChanges() {
   if (!state.turns.length) { box.replaceChildren(el('p', { className: 'muted', textContent: 'No changes from the Copilot waiting for you. When it changes this file they appear here, highlighted in the sheet, and you keep or undo each one.' })); return; }
   box.replaceChildren(...state.turns.map((t) => {
     const card = el('section', { className: 'turn' });
-    card.append(el('h3', { textContent: t.label || 'A change by the Copilot' }), el('p', { className: 'muted', textContent: `${new Date(t.at).toLocaleTimeString()} · ${t.cells.length + t.moreCells} ${t.cells.length + t.moreCells === 1 ? 'cell' : 'cells'}` }));
+    card.append(el('h3', { textContent: t.label || 'A change by the Copilot' }), el('p', { className: 'muted', textContent: `${new Date(t.at).toLocaleTimeString()} · ${t.cells.length + t.moreCells ? `${t.cells.length + t.moreCells} ${t.cells.length + t.moreCells === 1 ? 'cell' : 'cells'}` : 'no cell values (a chart or layout)'}` }));
     const ul = el('ul'); for (const c of t.cells.slice(0, 8)) ul.append(el('li', { textContent: `${c.sheet}!${c.ref}: ${c.before || '(empty)'} → ${c.after || '(empty)'}` }));
     if (t.cells.length > 8 || t.moreCells) ul.append(el('li', { className: 'muted', textContent: `and ${t.cells.length - 8 + t.moreCells} more` }));
     const msg = el('p', { className: 'bad' }); msg.hidden = true;

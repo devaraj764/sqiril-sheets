@@ -7,6 +7,7 @@ import { allowed, changes, input, kb, resolveInside } from '../sdk/index.js';
 import { setCells, setLayout } from '../office/office.js';
 import { workbook } from '../office/xlsx-view.js';
 import * as analyze from '../office/analyze.js';
+import { addChart, TYPES as CHART_TYPES } from '../office/chart.js';
 
 const XLSX = /\.(xlsx|xlsm)$/i;
 const SKIP = new Set(['node_modules', '.git', 'Sqiril undo', 'Deleted by Sqiril']);
@@ -140,6 +141,40 @@ export default [
       const body = op === 'profile' ? analyze.profile(t) : op === 'group' ? analyze.group(t, by, value, agg, k ?? 25) : op === 'top' ? analyze.top(t, by, k ?? 10, smallest === true) : op === 'correlate' ? analyze.correlate(t, by, value) : null;
       if (body === null) throw new Error('op is one of: profile, group, top, correlate.');
       return `${s.name}${range ? `!${range}` : ''}${s.cut ? ' [cut: the sheet is larger than this tool reads]' : ''}\n${body}`;
+    },
+  },
+  {
+    name: 'sheet_chart', destructive: true,
+    description: 'Add a chart to a sheet of an Excel file you may edit: a real Excel chart, so it also opens in Excel, with the data left as it is. type is column, bar, line, pie or scatter. Easiest: give range, like "A1:C6", whose first row holds the series names and first column the labels (header false if there is no heading row): each other column becomes a series. Or give categories (like "A2:A6") and series (a list of { name, values: "B2:B6" }). A scatter chart needs categories for its horizontal axis. at is the cell for the chart\'s top-left corner (default: to the right of the data). The change can be undone.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: prop, sheet: { type: 'string', description: 'The sheet\'s name. Default: the first sheet.' }, type: { type: 'string', enum: CHART_TYPES }, title: { type: 'string' },
+        range: { type: 'string', description: 'One block of cells: labels down the first column, series in the other columns.' }, header: { type: 'boolean', description: 'range: whether its first row holds the series names. Default true.' },
+        categories: { type: 'string', description: 'The cells holding the labels (or, for scatter, the horizontal values).' },
+        series: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, values: { type: 'string' } }, required: ['values'] } },
+        at: { type: 'string', description: 'The cell for the chart\'s top-left corner, like "F2".' },
+      },
+      required: ['path', 'type'],
+    },
+    run: async ({ path: p, sheet, type, title, range, header, categories, series, at }) => {
+      const { f, wb } = open(p);
+      const s = sheet ? wb.sheets.find((x) => x.name.toLowerCase() === String(sheet).toLowerCase()) : wb.sheets[0];
+      if (!s) throw new Error(`No sheet called ${JSON.stringify(sheet)}. The sheets are: ${wb.sheets.map((x) => x.name).join(', ')}.`);
+      let cats = categories ?? null, list = Array.isArray(series) ? series.map((x) => ({ name: x.name, values: String(x.values) })) : [];
+      if (range) {
+        const b = analyze.parseRange(range), head = header !== false, r1 = b.r1 + (head ? 1 : 0);
+        if (b.c2 <= b.c1 || r1 > b.r2) throw new Error('range needs a label column, at least one more column, and at least one row of data.');
+        const cell = (c, r) => ref(c, r), span = (c) => `${cell(c, r1)}:${cell(c, b.r2)}`;
+        cats = span(b.c1); list = [];
+        for (let c = b.c1 + 1; c <= b.c2; c++) list.push(head ? { nameRef: cell(c, b.r1), values: span(c) } : { name: `Series ${c - b.c1}`, values: span(c) });
+        if (type === 'scatter') list = list.slice(0, 12);
+      }
+      if (!list.length) throw new Error('Give a range, or categories and series.');
+      if (!at) { let mc = -1; for (const [, , row] of s.rows) for (const c of row) mc = Math.max(mc, c[0]); at = ref(mc + 2, 0); }
+      const r = addChart(fs.readFileSync(f), s, { type, title, categories: cats, series: list, at });
+      const saved = changes.saveFile(f, r.buf, { source: 'copilot', label: `${title ? `chart "${title}"` : 'a chart'} on ${s.name}` });
+      return `Added ${r.name} (${type}${title ? `, "${title}"` : ''}) to ${s.name} in ${path.basename(f)}, at ${at.toUpperCase()}. This is change ${saved.turn}: say so if you want it undone.`;
     },
   },
   {

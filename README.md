@@ -10,6 +10,7 @@ A spreadsheet editor app for [Sqiril Copilot](https://github.com/devaraj764/Sqir
 
 - `sheet_read`: the cells, values and formulas of a sheet or a range (`Sheet!A1: shown value   = formula`)
 - `sheet_analyze`: analyse a sheet without changing it: a profile of each column, a total by group, the biggest rows, or how two columns move together
+- `sheet_chart`: add a real Excel chart (column, bar, line, pie or scatter) from a range; it opens in Excel too, and the change can be undone
 - `sheet_apply`: set cells (numbers, text, formulas, or clear); the file is changed in place, patched so everything else in it stays byte for byte, and cells keep their look
 - `sheet_changes`: the Copilot's changes you have not kept or undone, with each cell's value before and after
 - `sheet_undo`, `sheet_keep`: undo or accept one change
@@ -22,7 +23,7 @@ A spreadsheet editor app for [Sqiril Copilot](https://github.com/devaraj764/Sqir
 - When the Copilot changes the file, the screen notices within a couple of seconds, reloads, **highlights the cells it changed** and lists them with the old and new value; **Keep** or **Undo** each change. Undo refuses (and offers "Undo anyway") if you edited the file after that change.
 - The old versions live in a "Sqiril undo" folder at the top of the folder you allowed: the last 20 changes, at most 500 MB.
 
-**Not yet:** inserting or deleting rows and columns, new sheets, and formatting changes by the Copilot (it sets cell values and formulas); only values, formulas, column widths and row heights are written back (formatting you apply in the editor, such as bold or colours, is not saved to the file yet); protected ranges and ranges hidden from the AI; charts, pivot tables and pictures are kept in the file but not shown. Sheets larger than about 25,000 filled cells show only part, and files whose data is over 1.9 MB cannot be opened in the editor.
+**Not yet:** inserting or deleting rows and columns, new sheets, and formatting changes by the Copilot (it sets cell values and formulas); only values, formulas, column widths and row heights are written back (formatting you apply in the editor, such as bold or colours, is not saved to the file yet); protected ranges and ranges hidden from the AI; pivot tables and pictures are kept in the file but not shown (simple charts are drawn under the grid). Sheets larger than about 25,000 filled cells show only part, and files whose data is over 1.9 MB cannot be opened in the editor.
 
 **Built on:** [Univer Sheets](https://github.com/dream-num/univer) (Apache-2.0) for the editor; the shared code in `src/sdk/` (the folder rules, saving with undo, the tool server and the link to Sqiril's window), copied in from [sqiril-app-template](https://github.com/devaraj764/sqiril-app-template).
 

@@ -6,6 +6,7 @@
 // out of `workbook` (it returns null when the file is not readable).
 import { unzip } from './extract.js';
 import { calculate } from './calc.js';
+import { chartsOf } from './chart.js';
 
 const MAX_ROWS = 2000, MAX_COLS = 80, MAX_CELLS = 25000, MAX_SHEETS = 30;
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -254,7 +255,7 @@ function readSheet(xml, name, shared, xfs, d1904, budget) {
 
 /** { styles, sheets } for an .xlsx buffer, or null. Sheets come in workbook order; hidden ones are left out. */
 export function workbook(buf) {
-  const z = unzip(buf, (n) => /^xl\/(workbook\.xml|styles\.xml|sharedStrings\.xml|_rels\/workbook\.xml\.rels|theme\/theme1\.xml|worksheets\/[^/]+\.xml)$/.test(n));
+  const z = unzip(buf, (n) => /^xl\/(workbook\.xml|styles\.xml|sharedStrings\.xml|_rels\/workbook\.xml\.rels|theme\/theme1\.xml|worksheets\/(?:_rels\/)?[^/]+\.(?:xml|rels)|drawings\/(?:_rels\/)?[^/]+\.(?:xml|rels)|charts\/chart\d+\.xml)$/.test(n));
   const wb = z['xl/workbook.xml']?.toString('utf8');
   if (!wb) return null;
   const rels = {}; for (const r of items(z['xl/_rels/workbook.xml.rels']?.toString('utf8') ?? '', 'Relationship')) rels[attr(r.attrs, 'Id')] = attr(r.attrs, 'Target');
@@ -272,5 +273,6 @@ export function workbook(buf) {
     if (xml) sheets.push({ ...readSheet(xml, decode(attr(s.attrs, 'name') ?? `Sheet${sheets.length + 1}`), shared, xfs, d1904, budget), file: path });
   }
   if (sheets.length) calculate(sheets, (n, code) => formatNumber(n, code, d1904)); // fill in the formulas Excel never calculated (just typed ones)
+  if (sheets.length) { try { const found = chartsOf(z, sheets); for (const sh of sheets) if (found[sh.file]) sh.charts = found[sh.file]; } catch { /* a chart that cannot be read is simply not drawn */ } }
   return sheets.length ? { styles, sheets } : null;
 }

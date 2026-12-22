@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { zipSync } from 'fflate';
 import { rolldown } from 'rolldown';
@@ -33,11 +34,15 @@ await server.write({ dir: DIST, entryFileNames: 'server.mjs', chunkFileNames: 'l
 await server.close();
 
 // the screen: one script for a sandboxed frame (no modules, no network), its stylesheets and its page
-const screen = await rolldown({ input: path.join(ROOT, 'ui-src', 'main.js'), platform: 'browser', logLevel: 'silent', transform: { define: { 'process.env.NODE_ENV': '"production"' } } });
+const screen = await rolldown({ input: path.join(ROOT, 'ui-src', 'main.js'), platform: 'browser', logLevel: 'silent', resolve: { alias: { '@': path.join(ROOT, 'ui-src') } }, transform: { define: { 'process.env.NODE_ENV': '"production"' } } });
 await screen.write({ dir: UI, entryFileNames: 'main.js', format: 'iife', minify: true, codeSplitting: false });
 await screen.close();
 fs.copyFileSync(path.join(ROOT, 'node_modules/@univerjs/preset-sheets-core/lib/index.css'), path.join(UI, 'univer.css'));
-for (const f of ['index.html', 'screen.css']) fs.copyFileSync(path.join(ROOT, 'ui-src', f), path.join(UI, f));
+fs.copyFileSync(path.join(ROOT, 'ui-src', 'index.html'), path.join(UI, 'index.html'));
+// the screen's look: Tailwind builds ui-src/styles.css (the shadcn theme) into one stylesheet; the Geist font it names is copied beside it
+fs.copyFileSync(path.join(ROOT, 'node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2'), path.join(UI, 'geist-latin-wght-normal.woff2'));
+const tw = spawnSync(process.execPath, [path.join(ROOT, 'node_modules/@tailwindcss/cli/dist/index.mjs'), '-i', path.join(ROOT, 'ui-src', 'styles.css'), '-o', path.join(UI, 'screen.css'), '--minify'], { cwd: ROOT, encoding: 'utf8' });
+if (tw.status !== 0) throw new Error(`Tailwind failed: ${tw.stderr || tw.stdout}`);
 
 fs.writeFileSync(path.join(DIST, 'app.json'), JSON.stringify({ ...app, run: { command: 'node', args: ['server.mjs'] } }, null, 2) + '\n');
 fs.copyFileSync(path.join(ROOT, app.icon), path.join(DIST, app.icon));

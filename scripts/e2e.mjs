@@ -97,30 +97,41 @@ try {
   ok('your edit is still in the file after the resize', /E2E-edit/.test(await call('sheet_read', { path: xlsx })));
   const afterEdit = fs.readFileSync(xlsx);
 
-  ok('with no Copilot changes waiting, their panel is out of the way and the bar has a button for it', (await frame.$eval('#side', (e) => e.hidden)) && !(await frame.$eval('#changesBtn', (e) => e.hidden)), await frame.$eval('#changesBtn', (e) => e.textContent));
+  ok('with no Copilot changes waiting, their panel is out of the way and the bar has a button for it', !(await frame.$('#side')) && !!(await frame.$('#changesBtn')), await frame.$eval('#changesBtn', (e) => e.textContent));
   // the Copilot edits: a change appears with Keep and Undo
   await call('sheet_apply', { path: xlsx, label: 'raise rent', edits: [{ sheet: 'Budget', ref: 'B2', value: '1200' }, { sheet: 'Budget', ref: 'B4', value: '=B2+B3' }] });
-  await frame.waitForFunction(() => document.querySelector('#changes .turn'), { timeout: 12000 });
-  ok('a change from the Copilot opens the panel, and the button counts it', !(await frame.$eval('#side', (e) => e.hidden)) && /· 1/.test(await frame.$eval('#changesBtn', (e) => e.textContent)), await frame.$eval('#changesBtn', (e) => e.textContent));
+  await frame.waitForFunction(() => /[1-9]/.test(document.querySelector('#changesBtn')?.textContent ?? ''), { timeout: 12000 });
+  ok('a change from the Copilot is counted on the button, and the panel stays closed until you open it', !(await frame.$('#side')) && /1/.test(await frame.$eval('#changesBtn', (e) => e.textContent)), await frame.$eval('#changesBtn', (e) => e.textContent));
+  await frame.click('#changesBtn'); await frame.waitForSelector('#changes .turn', { timeout: 12000 });
+  ok('the button opens the panel, and again closes it', !!(await frame.$('#side')) && (await frame.click('#changesBtn'), await sleep(200), !(await frame.$('#side'))) && (await frame.click('#changesBtn'), await frame.waitForSelector('#changes .turn'), true));
   const turnText = await frame.$eval('#changes', (e) => e.innerText);
   ok('the Copilot\'s change shows with its label and cells', /raise rent/.test(turnText) && /Budget!B2: 1000 → 1200/.test(turnText) && /Budget!B4/.test(turnText), turnText.replace(/\n/g, ' | ').slice(0, 200));
   await sleep(500); await page.screenshot({ path: path.join(OUT, '3-copilot.png') });
-  await frame.evaluate(() => [...document.querySelectorAll('#changes button')].find((b) => b.textContent === 'Undo').click());
+  await frame.evaluate(() => [...document.querySelectorAll('#changes button')].find((b) => b.textContent.trim() === 'Undo').click());
   await frame.waitForFunction(() => !document.querySelector('#changes .turn'), { timeout: 12000 });
   ok('Undo puts the file back as it was after your edit', Buffer.compare(fs.readFileSync(xlsx), afterEdit) === 0);
   await call('sheet_apply', { path: xlsx, edits: [{ sheet: 'Notes', ref: 'A1', value: 'kept' }] });
-  await frame.waitForFunction(() => document.querySelector('#changes .turn'), { timeout: 12000 });
-  await frame.evaluate(() => [...document.querySelectorAll('#changes button')].find((b) => b.textContent === 'Keep').click());
+  await frame.waitForFunction(() => /[1-9]/.test(document.querySelector('#changesBtn')?.textContent ?? ''), { timeout: 12000 });
+  if (!(await frame.$('#side'))) await frame.click('#changesBtn');
+  await frame.waitForSelector('#changes .turn', { timeout: 12000 });
+  await frame.evaluate(() => [...document.querySelectorAll('#changes button')].find((b) => b.textContent.trim() === 'Keep').click());
   await frame.waitForFunction(() => !document.querySelector('#changes .turn'), { timeout: 12000 });
   ok('Keep makes it final', /Notes!A1: kept/.test(await call('sheet_read', { path: xlsx, sheet: 'Notes' })));
 
   // the Copilot adds a chart: it appears under the grid, drawn from the file's cells
   await call('sheet_chart', { path: xlsx, sheet: 'Budget', type: 'column', title: 'Costs', range: 'A1:B3' });
-  await frame.waitForFunction(() => { const c = document.querySelector('#charts'); return c && !c.hidden && c.querySelector('svg'); }, { timeout: 12000 });
-  const chart = await frame.$eval('#charts', (e) => ({ head: e.querySelector('summary').textContent, svg: e.querySelectorAll('svg').length, bars: e.querySelectorAll('svg title').length, text: e.querySelector('svg').textContent }));
-  ok('a chart the Copilot adds is drawn under the grid, with its title and one bar per cost', chart.head === 'Charts (1)' && chart.svg === 1 && chart.bars === 2 && /Costs/.test(chart.text), JSON.stringify(chart).slice(0, 160));
+  await frame.waitForSelector('[data-testid="sheets-chart-1"]', { timeout: 12000 });
+  const tabs = await frame.$$eval('#charts [role=tab]', (t) => t.map((x) => x.textContent.trim()));
+  ok('a chart the Copilot adds gets a tab beside the grid, named by its title', tabs.length === 2 && tabs[0] === 'Grid' && tabs[1] === 'Costs', JSON.stringify(tabs));
+  await frame.click('[data-testid="sheets-chart-1"]'); await frame.waitForSelector('[data-testid="sheets-chart-page-1"] .recharts-bar-rectangle', { timeout: 12000 });
+  const chart = await frame.$eval('[data-testid="sheets-chart-page-1"]', (e) => ({ bars: e.querySelectorAll('.recharts-bar-rectangle').length, text: e.textContent }));
+  ok('its tab draws the chart: its title and one bar per cost', chart.bars === 2 && /Costs/.test(chart.text) && /Rent/.test(chart.text) && /Food/.test(chart.text), JSON.stringify(chart).slice(0, 160));
   await sleep(400); await page.screenshot({ path: path.join(OUT, '3b-chart.png') });
+  await frame.click('[data-testid="sheets-tab-grid"]'); await sleep(300);
+  ok('the Grid tab brings the sheet back', !(await frame.$('[data-testid="sheets-chart-page-1"]')) && !!(await frame.$('#sheet canvas')));
   // identifiers: every control this app made (Univer's own grid, toolbar and menus aside) has a unique test id and a name, and Sqiril's own element lister gives each a top-grade locator
+  if (!(await frame.$('#side'))) await frame.click('#changesBtn'); // the panel is shut until you open it; its controls are checked too
+  await frame.waitForSelector('#changes .turn', { timeout: 12000 });
   const ids = await frame.evaluate(() => {
     const all = [...document.querySelectorAll('button,input,select,summary,a[href],[role=button]')].filter((e) => !e.closest('#sheet, [class*=univer]') && e.getClientRects().length); // Univer's own toolbar and menus are not ours to label
     const tid = [...document.querySelectorAll('[data-testid]')].map((e) => e.getAttribute('data-testid'));
@@ -129,12 +140,25 @@ try {
   ok('every control of the editor has a data-testid, a name, and the ids are unique', !ids.missing.length && !ids.unnamed.length && !ids.dup.length && ids.total > 12, JSON.stringify(ids).slice(0, 220));
   const seen = (await frame.evaluate(candidatesScript({ max: 300 }))).items;
   const grades = (h) => { const c = seen.find((x) => x.handle === `[data-testid="${h}"]`); return c ? bundlesFor(c, seen)[0] : null; };
-  const want = ['sheets-back', 'sheets-changes-toggle', 'sheets-charts-toggle'], keepId = seen.find((x) => /^\[data-testid="sheets-keep-/.test(x.handle ?? ''))?.handle?.slice(14, -2);
+  const want = ['sheets-back', 'sheets-changes-toggle', 'sheets-chart-1'], keepId = seen.find((x) => /^\[data-testid="sheets-keep-/.test(x.handle ?? ''))?.handle?.slice(14, -2);
   ok('Sqiril lists those controls with a test id as their steadiest locator (what a map records)', want.every((h) => grades(h)?.grade === 'A' && grades(h).bundle.testid === h) && keepId && grades(keepId)?.grade === 'A' && grades(keepId.replace('keep', 'undo'))?.grade === 'A', JSON.stringify(want.map((h) => grades(h))).slice(0, 200));
-  await frame.waitForFunction(() => document.querySelector('#changes .turn'), { timeout: 12000 });
-  await frame.evaluate(() => [...document.querySelectorAll('#changes button')].find((b) => b.textContent === 'Undo').click());
-  await frame.waitForFunction(() => document.querySelector('#charts').hidden, { timeout: 12000 });
+  if (!(await frame.$('#side'))) await frame.click('#changesBtn');
+  await frame.waitForSelector('#changes .turn', { timeout: 12000 });
+  await frame.evaluate(() => [...document.querySelectorAll('#changes button')].find((b) => b.textContent.trim() === 'Undo').click());
+  await frame.waitForFunction(() => !document.querySelector('#charts'), { timeout: 12000 });
   ok('Undo takes the chart away again', true);
+
+  // every kind of chart gets its tab and is drawn by its own Recharts part
+  const KINDS = [['bar', '.recharts-bar-rectangle'], ['line', '.recharts-line-curve'], ['pie', '.recharts-pie-sector']];
+  for (const [type] of KINDS) await call('sheet_chart', { path: xlsx, sheet: 'Budget', type, title: `As ${type}`, range: 'A1:B3' });
+  await frame.waitForSelector('[data-testid="sheets-chart-3"]', { timeout: 15000 });
+  for (const [i, [type, part]] of KINDS.entries()) {
+    await frame.click(`[data-testid="sheets-chart-${i + 1}"]`);
+    const drawn = await frame.waitForSelector(`[data-testid="sheets-chart-page-${i + 1}"] ${part}`, { timeout: 8000 }).then(() => true, () => false);
+    ok(`a ${type} chart is drawn in its tab`, drawn, type);
+    if (type === 'pie') { await sleep(500); await page.screenshot({ path: path.join(OUT, '3c-pie.png') }); }
+  }
+  await frame.click('[data-testid="sheets-tab-grid"]');
 
   // the window and the sandbox
   const blocked = await frame.evaluate(async () => { try { await fetch('https://example.com/', { mode: 'no-cors' }); return false; } catch { return true; } });
@@ -154,18 +178,18 @@ try {
   await page.screenshot({ path: path.join(OUT, '2b-explorer.png') });
   await frame.type('#search', 'old');
   ok('searching narrows the list to the matching file', JSON.stringify(await names()) === '["old-plan.xlsx"]', JSON.stringify(await names()));
-  await frame.$eval('#search', (e) => { e.value = ''; e.dispatchEvent(new Event('input')); });
+  await frame.click('#search', { count: 3 }); await page.keyboard.press('Backspace'); await sleep(200); // a React input only hears real typing
   await frame.evaluate(() => [...document.querySelectorAll('.chip')].find((c) => c.textContent.startsWith('Archive')).click());
   ok('a folder chip narrows the list to that folder', JSON.stringify(await names()) === '["old-plan.xlsx"]', JSON.stringify(await names()));
   await frame.evaluate(() => [...document.querySelectorAll('.chip')].find((c) => c.textContent.startsWith('All')).click());
-  await frame.select('#sort', 'name');
+  await frame.click('#sort'); await frame.waitForSelector('[role=option]'); await (await frame.evaluateHandle(() => [...document.querySelectorAll('[role=option]')].find((o) => o.textContent.trim() === 'Name'))).asElement().click(); await sleep(400);
   ok('sorting by name puts budget.xlsx first', (await names())[0] === 'budget.xlsx', JSON.stringify(await names()));
   await frame.type('#search', 'old'); await page.keyboard.press('Enter');
   await frame.waitForSelector('canvas', { timeout: 30000 }); await sleep(1500);
   ok('Enter opens the first match', (await frame.$eval('#title', (e) => e.textContent)) === 'old-plan.xlsx', await frame.$eval('#title', (e) => e.textContent));
   await frame.click('#back'); await frame.waitForSelector('.file', { timeout: 10000 });
   ok('the search and folder are still there when you come back', (await frame.$eval('#search', (e) => e.value)) === 'old');
-  await frame.$eval('#search', (e) => { e.value = ''; e.dispatchEvent(new Event('input')); });
+  await frame.click('#search', { count: 3 }); await page.keyboard.press('Backspace'); await sleep(200); // a React input only hears real typing
 
   // a file of the Files page opens in the app's own window: "Open in Sheets" makes a window of its own, with no menu around it, and the file is open in it
   // an app installed before the Files page's folders were offered by default has only its own: opening a file from the Files page gives it the folder the file is in
@@ -188,7 +212,7 @@ try {
     await popup.waitForSelector('iframe[title="Sheets"]', { timeout: 20000 });
     const pf = await (await popup.$('iframe[title="Sheets"]')).contentFrame();
     await pf.waitForSelector('canvas', { timeout: 30000 }); await sleep(2000);
-    ok('the address is the app and the file, nothing else', new URL(popup.url()).pathname === '/app/sheets' && new URL(popup.url()).searchParams.get('file') === `my:${mine.id}`, popup.url());
+    ok('the address is the app and the file, nothing else', new URL(popup.url()).pathname === '/open/sheets' && new URL(popup.url()).searchParams.get('file') === `my:${mine.id}`, popup.url());
     ok('the file is open straight away, under its own name', (await pf.$eval('#title', (e) => e.textContent)) === 'plan.xlsx', await pf.$eval('#title', (e) => e.textContent));
     ok('the window has no menu around the app', !(await popup.evaluate(() => /Brain & memory|Health & activity/.test(document.body.innerText))));
     ok('the window is named for the file and the app', /plan\.xlsx.*Sheets/.test(await popup.title()), await popup.title());
@@ -197,7 +221,7 @@ try {
     ok('it is the stored copy that is open', /Ship/.test(sheetText), sheetText.slice(0, 80));
     await popup.screenshot({ path: path.join(OUT, '3-own-window.png') });
     // an address that is not an app's own window is refused by the window itself, and a ref that is a path never reaches the app
-    const bad = await browser.newPage(); await bad.goto(`http://127.0.0.1:${port}/app/sheets?file=${encodeURIComponent('/etc/hostname')}`, { waitUntil: 'networkidle0', timeout: 30000 });
+    const bad = await browser.newPage(); await bad.goto(`http://127.0.0.1:${port}/open/sheets?file=${encodeURIComponent('/etc/hostname')}`, { waitUntil: 'networkidle0', timeout: 30000 });
     await bad.waitForFunction(() => /not there any more/.test(document.body.innerText), { timeout: 15000 });
     ok('a path in place of a Files ref is refused', true); await bad.close();
     await popup.close();

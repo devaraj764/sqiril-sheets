@@ -50,6 +50,7 @@ Editing tools that File tools has today for these files (`xlsx_set_cells`) move 
 Built and tested locally; **not published**, and not on Sqiril's apps list.
 
 - `npm run build` makes `dist/` and `release/sheets-0.1.0.zip` (about 2.7 MB zipped, 11 MB unpacked, 7 files).
+- The screen is React built from shadcn/ui components (preset nova, the same as Sqiril's panel: `components.json`, `ui-src/components/ui`), styled by Tailwind (`ui-src/styles.css`) and drawing charts with shadcn's chart component (Recharts). Each chart in the file is a tab beside the grid. The Copilot's changes panel opens only when you press its button. `npm run build` bundles it all into the one script the sandboxed frame allows.
 - `npm test`: the tools and the converter. `npm run e2e`: the real Sqiril core and panel with this app in headless Chrome (needs a Sqiril checkout and Chrome).
 - It needs a Sqiril that has app screens (after v0.1.0-beta.3). Sqiril's `minSqirilVersion` check ignores pre-release tags, so `app.json` says `0.1.0-beta.4` for the record.
 - The shared code is copied into `src/sdk/`, so this repo builds on its own (CI and the release workflow are in `.github/workflows/`; a version tag builds, tests and publishes it).

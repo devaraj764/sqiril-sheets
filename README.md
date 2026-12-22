@@ -10,6 +10,7 @@ A spreadsheet editor app for [Sqiril Copilot](https://github.com/devaraj764/Sqir
 
 - `sheet_read`: the cells, values and formulas of a sheet or a range (`Sheet!A1: shown value   = formula`)
 - `sheet_analyze`: analyse a sheet without changing it: a profile of each column, a total by group, the biggest rows, or how two columns move together
+- `sheet_clean`: find stray spaces, numbers stored as text and inconsistent spellings, and propose the fixes (nothing is changed until `sheet_apply` writes them)
 - `sheet_chart`: add a real Excel chart (column, bar, line, pie or scatter) from a range; it opens in Excel too, and the change can be undone
 - `sheet_apply`: set cells (numbers, text, formulas, or clear); the file is changed in place, patched so everything else in it stays byte for byte, and cells keep their look
 - `sheet_changes`: the Copilot's changes you have not kept or undone, with each cell's value before and after

@@ -254,3 +254,42 @@ test('LibreOffice opens a workbook with each kind of chart and draws them', { sk
   assert.ok(fs.statSync(pdf).size > 20000, 'the PDF has the drawn charts in it (a sheet of plain cells is far smaller)');
   fs.rmSync(out, { recursive: true, force: true }); fs.rmSync(prof, { recursive: true, force: true });
 });
+
+const MESSY = '--- Sheet: Sheet1 ---\nRegion,Rep,Amount,Joined\nNorth,Ann ,"1,200",2024-01-05\nnorth,Bob,300,2024-02-11\nSouth,Cy,"$45.50",2024-03-02\nNORTH ,Di,(20),2024-03-09\nSouth,Cy,"$45.50",2024-03-02\nEast,  Ed   Lee,15,3/4/2024\nSouth,Flo,,2024-04-01\n';
+
+test('sheet_clean proposes fixes for spaces, numbers stored as text and spellings, and changes nothing', async () => {
+  const f = fresh('cl1.xlsx', MESSY), before = fs.readFileSync(f);
+  const r = await run('sheet_clean', { path: f });
+  assert.match(r, /Sheet1: 7 rows, 4 columns\. \d+ fixes proposed:/);
+  assert.match(r, /stray spaces trimmed, e\.g\. B2 "Ann " → "Ann"/);
+  assert.match(r, /text turned into numbers, e\.g\. C2 "1,200" → "1200"/); assert.match(r, /C4 "\$45\.50" → "45\.5"/); assert.match(r, /C5 "\(20\)" → "-20"/);
+  assert.match(r, /spellings made the same/); assert.match(r, /Nothing has been changed/);
+  assert.match(r, /1 row repeats an earlier row exactly \(rows 4 and 6\)/); assert.match(r, /1 empty cell in the number column C "Amount"/);
+  assert.deepEqual(fs.readFileSync(f), before);
+  const edits = JSON.parse(r.slice(r.lastIndexOf('[')));
+  const byRef = Object.fromEntries(edits.map((e) => [e.ref, e.value]));
+  assert.equal(byRef.A3, 'North'); assert.equal(byRef.A5, 'North'); assert.equal(byRef.B7, 'Ed Lee'); assert.equal(byRef.C2, '1200'); assert.equal(byRef.C5, '-20');
+  assert.equal(byRef.A2, undefined); assert.equal(byRef.D2, undefined); // already right; dates are left alone
+});
+
+test('applying the proposed fixes with sheet_apply makes the data clean, and the fixes are one undoable change', async () => {
+  const f = fresh('cl2.xlsx', MESSY), before = fs.readFileSync(f);
+  const edits = JSON.parse((await run('sheet_clean', { path: f })).split('\n').pop().replace(/^.*?(\[)/, '['));
+  await run('sheet_apply', { path: f, edits, label: 'clean the data' });
+  assert.match(await run('sheet_clean', { path: f }), /Nothing to fix\./);
+  const w = await json('sheet_load', { path: f }), cell = (ref) => { const m = /^([A-Z])(\d+)$/.exec(ref); return w.sheets[0].rows.find((r) => r[0] === Number(m[2]) - 1)[2].find((c) => c[0] === m[1].charCodeAt(0) - 65); };
+  assert.equal(cell('C2')[5], 1200); assert.equal(cell('C4')[5], 45.5); assert.equal(cell('B2')[5], 'Ann'); assert.equal(cell('A5')[5], 'North');
+  const turn = (await json('sheet_changes', { path: f })).turns[0];
+  await run('sheet_undo', { path: f, change: turn.id, force: true });
+  assert.deepEqual(fs.readFileSync(f), before);
+});
+
+test('sheet_clean leaves formulas and free text alone, can be limited to some kinds, and says what is wrong with its input', async () => {
+  const f = fresh('cl3.xlsx', '--- Sheet: Sheet1 ---\nNote,Total\nBuy milk and eggs ,10\nCall the bank,20\nWrite the report ,30\n');
+  await run('sheet_apply', { path: f, edits: [{ sheet: 'Sheet1', ref: 'B5', value: '=SUM(B2:B4)' }] });
+  const all = await run('sheet_clean', { path: f });
+  assert.match(all, /2 stray spaces trimmed/); assert.ok(!/B5/.test(all.split('\n\n')[0]), 'a formula cell is never proposed');
+  assert.match(await run('sheet_clean', { path: f, kinds: ['numbers'] }), /Nothing to fix\./);
+  await assert.rejects(run('sheet_clean', { path: f, kinds: ['nonsense'] }), /kinds is any of: trim, numbers, spelling/);
+  await assert.rejects(run('sheet_clean', { path: f, sheet: 'Nope' }), /No sheet called "Nope"/);
+});

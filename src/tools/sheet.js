@@ -7,6 +7,7 @@ import { allowed, changes, input, kb, resolveInside } from '../sdk/index.js';
 import { setCells, setLayout } from '../office/office.js';
 import { workbook } from '../office/xlsx-view.js';
 import * as analyze from '../office/analyze.js';
+import { findFixes, KINDS as CLEAN_KINDS } from '../office/clean.js';
 import { addChart, TYPES as CHART_TYPES } from '../office/chart.js';
 
 const XLSX = /\.(xlsx|xlsm)$/i;
@@ -141,6 +142,35 @@ export default [
       const body = op === 'profile' ? analyze.profile(t) : op === 'group' ? analyze.group(t, by, value, agg, k ?? 25) : op === 'top' ? analyze.top(t, by, k ?? 10, smallest === true) : op === 'correlate' ? analyze.correlate(t, by, value) : null;
       if (body === null) throw new Error('op is one of: profile, group, top, correlate.');
       return `${s.name}${range ? `!${range}` : ''}${s.cut ? ' [cut: the sheet is larger than this tool reads]' : ''}\n${body}`;
+    },
+  },
+  {
+    name: 'sheet_clean', readOnly: true,
+    description: 'Find the usual mess in a sheet\'s data and PROPOSE fixes, without changing the file: stray spaces (trim), numbers stored as text like "1,200" or "$45" (numbers), and the same word spelled several ways like "north" / "North " (spelling). It also lists things it will not change but are worth a look (repeated rows, dates stored as text, gaps in a number column). Show the person what it found, and after they agree, write the fixes with sheet_apply using the edits it gives (the change can be undone). kinds picks which fixes to look for (default all three). The first row of the range is the heading row unless header is false.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: prop, sheet: { type: 'string', description: 'The sheet\'s name. Default: the first sheet.' }, range: { type: 'string', description: 'Only these cells, like "A1:F500". Default: everything filled.' },
+        header: { type: 'boolean', description: 'Whether the first row is the heading row. Default true.' }, kinds: { type: 'array', items: { type: 'string', enum: CLEAN_KINDS } },
+      },
+      required: ['path'],
+    },
+    run: async ({ path: p, sheet, range, header, kinds }) => {
+      const { wb } = open(p);
+      const s = sheet ? wb.sheets.find((x) => x.name.toLowerCase() === String(sheet).toLowerCase()) : wb.sheets[0];
+      if (!s) throw new Error(`No sheet called ${JSON.stringify(sheet)}. The sheets are: ${wb.sheets.map((x) => x.name).join(', ')}.`);
+      const picked = Array.isArray(kinds) && kinds.length ? kinds.filter((k) => CLEAN_KINDS.includes(k)) : CLEAN_KINDS;
+      if (!picked.length) throw new Error(`kinds is any of: ${CLEAN_KINDS.join(', ')}.`);
+      const r = findFixes(s, { range, header: header !== false, kinds: picked });
+      const head = `${s.name}${range ? `!${range}` : ''}: ${r.rows} rows, ${r.columns} columns.`;
+      const notes = r.notes.length ? `\nNot changed, but worth a look:\n${r.notes.map((n) => `- ${n}`).join('\n')}` : '';
+      if (!r.fixes.length) return `${head} Nothing to fix.${notes}`;
+      const by = new Map(); for (const f of r.fixes) by.set(f.kind, [...(by.get(f.kind) ?? []), f]);
+      const label = { trim: 'stray spaces trimmed', numbers: 'text turned into numbers', spelling: 'spellings made the same' };
+      const lines = [...by.entries()].map(([k, list]) => `- ${list.length} ${label[k]}, e.g. ${list.slice(0, 3).map((f) => `${f.ref} ${JSON.stringify(f.was)} → ${JSON.stringify(f.value)}`).join(', ')}`);
+      const send = r.fixes.slice(0, EDITS_MAX);
+      const edits = send.map((f) => ({ sheet: f.sheet, ref: f.ref, value: f.value }));
+      return `${head} ${r.fixes.length} fixes proposed:\n${lines.join('\n')}${notes}\n\nNothing has been changed. To apply ${send.length === r.fixes.length ? 'all of them' : `the first ${send.length} (run this again afterwards for the rest)`}, call sheet_apply with these edits:\n${JSON.stringify(edits)}`;
     },
   },
   {

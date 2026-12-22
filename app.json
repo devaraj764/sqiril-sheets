@@ -51,6 +51,11 @@
       "changes": false
     },
     {
+      "name": "sheet_clean",
+      "does": "Find stray spaces, numbers stored as text and inconsistent spellings in a sheet, and propose fixes without changing anything",
+      "changes": false
+    },
+    {
       "name": "sheet_chart",
       "does": "Add a chart (column, bar, line, pie or scatter) to a sheet; it is a real Excel chart, and the change can be undone",
       "changes": true

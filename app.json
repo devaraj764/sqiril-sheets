@@ -1,7 +1,7 @@
 {
   "id": "sheets",
   "name": "Sheets",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Open Excel files in Sqiril, edit them yourself, and watch the Copilot change cells live, with Keep and Undo for each change.",
   "about": "A spreadsheet editor in Sqiril's window. The Copilot reads and changes cells and formulas in .xlsx and .xlsm files in the folders you choose; you see its changes highlighted with the old and new value, and Keep or Undo each one. Files are changed in place, cells keep their look, and every change can be undone from a \"Sqiril undo\" folder (the last 20 changes). Charts, pivot tables and pictures in a file are kept but not shown or edited here.",
   "author": "Sqiril",

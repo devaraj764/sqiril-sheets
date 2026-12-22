@@ -1,6 +1,6 @@
 {
   "name": "sqiril-sheets",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "description": "A spreadsheet editor app for [Sqiril Copilot](https://github.com/devaraj764/SqirilCopilot): open an Excel file in Sqiril, edit it yourself, and watch the Copilot change cells, formulas and sheets live",
   "type": "module",

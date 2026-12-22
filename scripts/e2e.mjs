@@ -12,6 +12,7 @@ const { start, loadToken } = await import(`${SQIRIL}/packages/core/server.js`);
 const apps = await import(`${SQIRIL}/packages/core/lib/sites/apps.js`);
 const mcp = await import(`${SQIRIL}/packages/core/lib/sites/mcp-servers.js`);
 const { makeXlsx } = await import(`${SHEETS}/src/office/office.js`);
+const { candidatesScript, bundlesFor } = await import(`${SQIRIL}/packages/core/lib/browser/candidates.js`);
 const settings = await import(`${SQIRIL}/packages/core/lib/base/settings.js`); await settings.save({ onboarded: true });
 const puppeteer = (await import('puppeteer-core')).default;
 const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'sheets-e2e-')); console.log('screenshots in', OUT);
@@ -119,6 +120,17 @@ try {
   const chart = await frame.$eval('#charts', (e) => ({ head: e.querySelector('summary').textContent, svg: e.querySelectorAll('svg').length, bars: e.querySelectorAll('svg title').length, text: e.querySelector('svg').textContent }));
   ok('a chart the Copilot adds is drawn under the grid, with its title and one bar per cost', chart.head === 'Charts (1)' && chart.svg === 1 && chart.bars === 2 && /Costs/.test(chart.text), JSON.stringify(chart).slice(0, 160));
   await sleep(400); await page.screenshot({ path: path.join(OUT, '3b-chart.png') });
+  // identifiers: every control this app made (Univer's own grid, toolbar and menus aside) has a unique test id and a name, and Sqiril's own element lister gives each a top-grade locator
+  const ids = await frame.evaluate(() => {
+    const all = [...document.querySelectorAll('button,input,select,summary,a[href],[role=button]')].filter((e) => !e.closest('#sheet, [class*=univer]') && e.getClientRects().length); // Univer's own toolbar and menus are not ours to label
+    const tid = [...document.querySelectorAll('[data-testid]')].map((e) => e.getAttribute('data-testid'));
+    return { missing: all.filter((e) => !e.getAttribute('data-testid')).map((e) => e.outerHTML.slice(0, 80)), unnamed: all.filter((e) => !(e.getAttribute('aria-label') || e.textContent.trim() || e.getAttribute('placeholder') || e.title)).map((e) => e.getAttribute('data-testid')), dup: tid.filter((x, i) => tid.indexOf(x) !== i), total: tid.length };
+  });
+  ok('every control of the editor has a data-testid, a name, and the ids are unique', !ids.missing.length && !ids.unnamed.length && !ids.dup.length && ids.total > 12, JSON.stringify(ids).slice(0, 220));
+  const seen = (await frame.evaluate(candidatesScript({ max: 300 }))).items;
+  const grades = (h) => { const c = seen.find((x) => x.handle === `[data-testid="${h}"]`); return c ? bundlesFor(c, seen)[0] : null; };
+  const want = ['sheets-back', 'sheets-changes-toggle', 'sheets-charts-toggle'], keepId = seen.find((x) => /^\[data-testid="sheets-keep-/.test(x.handle ?? ''))?.handle?.slice(14, -2);
+  ok('Sqiril lists those controls with a test id as their steadiest locator (what a map records)', want.every((h) => grades(h)?.grade === 'A' && grades(h).bundle.testid === h) && keepId && grades(keepId)?.grade === 'A' && grades(keepId.replace('keep', 'undo'))?.grade === 'A', JSON.stringify(want.map((h) => grades(h))).slice(0, 200));
   await frame.waitForFunction(() => document.querySelector('#changes .turn'), { timeout: 12000 });
   await frame.evaluate(() => [...document.querySelectorAll('#changes button')].find((b) => b.textContent === 'Undo').click());
   await frame.waitForFunction(() => document.querySelector('#charts').hidden, { timeout: 12000 });
@@ -132,6 +144,8 @@ try {
   const parentAccess = await frame.evaluate(() => { try { return typeof window.parent.document.body; } catch (e) { return 'blocked'; } });
   ok('the frame cannot read the panel page', parentAccess === 'blocked', parentAccess);
   await frame.click('#back'); await frame.waitForSelector('.file', { timeout: 10000 });
+  const fileIds = await frame.evaluate(() => [...document.querySelectorAll('.file')].map((e) => [e.getAttribute('data-testid'), e.getAttribute('data-path')]));
+  ok('each file in the list has its own test id and carries its path', fileIds.length >= 2 && fileIds.every(([t, p2]) => /^sheets-file-[a-z0-9-]+$/.test(t) && p2.endsWith('.xlsx')) && new Set(fileIds.map((x) => x[0])).size === fileIds.length, JSON.stringify(fileIds).slice(0, 200));
   ok('Files goes back to the list', true);
 
   // the explorer: a search box, a chip per folder, a sort, and Enter opens the first

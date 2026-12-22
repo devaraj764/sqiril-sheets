@@ -8,26 +8,26 @@
 </head>
 <body>
 <header class="bar">
-  <button id="back" type="button" class="quiet" aria-label="Choose another file">Files</button>
-  <h1 id="title">Sheets</h1>
-  <span id="status" class="status" role="status" aria-live="polite"></span>
-  <button id="changesBtn" type="button" class="quiet" hidden aria-expanded="false" aria-controls="side">Copilot changes</button>
+  <button id="back" type="button" class="quiet" data-testid="sheets-back" aria-label="Choose another file">Files</button>
+  <h1 id="title" data-testid="sheets-title">Sheets</h1>
+  <span id="status" class="status" data-testid="sheets-status" role="status" aria-live="polite"></span>
+  <button id="changesBtn" type="button" class="quiet" data-testid="sheets-changes-toggle" hidden aria-expanded="false" aria-controls="side">Copilot changes</button>
 </header>
-<p id="cut" class="note" hidden></p>
-<main>
-  <section id="picker">
+<p id="cut" class="note" data-testid="sheets-cut-note" hidden></p>
+<main aria-label="Spreadsheet editor">
+  <section id="picker" data-testid="sheets-picker" aria-label="Open a spreadsheet">
     <div class="explore">
-      <div class="explore-head"><h2>Open a spreadsheet</h2><span id="count" class="muted"></span></div>
+      <div class="explore-head"><h2>Open a spreadsheet</h2><span id="count" class="muted" data-testid="sheets-count"></span></div>
       <div class="explore-tools" id="tools">
-        <input id="search" type="search" placeholder="Search by name or folder" aria-label="Search spreadsheets" autocomplete="off">
-        <select id="sort" aria-label="Sort by"><option value="recent">Recently changed</option><option value="name">Name</option><option value="size">Largest</option></select>
+        <input id="search" type="search" data-testid="sheets-search" placeholder="Search by name or folder" aria-label="Search spreadsheets" autocomplete="off">
+        <select id="sort" data-testid="sheets-sort" aria-label="Sort by"><option value="recent">Recently changed</option><option value="name">Name</option><option value="size">Largest</option></select>
       </div>
-      <div id="folders" class="chips" role="group" aria-label="Folders"></div>
-      <div id="files"></div>
+      <div id="folders" class="chips" data-testid="sheets-folders" role="group" aria-label="Folders"></div>
+      <div id="files" data-testid="sheets-files" aria-label="Spreadsheets"></div>
     </div>
   </section>
-  <section id="book" hidden><div id="sheet"></div><details id="charts" hidden open><summary id="chartsHead">Charts</summary><div id="chartList"></div></details></section>
-  <aside id="side" hidden><h2>The Copilot's changes</h2><div id="changes"></div></aside>
+  <section id="book" data-testid="sheets-book" aria-label="Spreadsheet" hidden><div id="sheet" data-testid="sheets-grid" aria-label="Grid"></div><details id="charts" data-testid="sheets-charts" aria-label="Charts" hidden open><summary id="chartsHead" data-testid="sheets-charts-toggle">Charts</summary><div id="chartList" data-testid="sheets-chart-list"></div></details></section>
+  <aside id="side" data-testid="sheets-changes" aria-label="The Copilot's changes" hidden><h2>The Copilot's changes</h2><div id="changes" data-testid="sheets-change-list"></div></aside>
 </main>
 <script src="main.js"></script>
 </body>

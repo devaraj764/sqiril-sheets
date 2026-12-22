@@ -9,7 +9,9 @@ import { toWorkbook } from './convert.js';
 import { chartSvg } from './charts.js';
 
 const $ = (id) => document.getElementById(id);
-const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); for (const k of kids) e.append(k); return e; };
+// Every control carries a steady data-testid (and the page has named regions), so a site map or pack that drives this screen finds the same thing next time.
+const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'item';
+const el = (tag, { testid, label, ...props } = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); if (testid) e.setAttribute('data-testid', testid); if (label) e.setAttribute('aria-label', label); for (const k of kids) e.append(k); return e; };
 const POLL_MS = 2000, SAVE_MS = 1000;
 
 const state = { sqiril: null, file: null, mtime: 0, baseline: new Map(), dirty: new Map(), layout: new Map(), saving: false, unit: null, names: new Map(), turns: [], busy: false };
@@ -30,14 +32,14 @@ function paintList() {
   $('count').textContent = ex.files.length ? `${shown.length === ex.files.length ? shown.length : `${shown.length} of ${ex.files.length}`} file${ex.files.length === 1 ? '' : 's'}${ex.more ? ' (the newest)' : ''}` : '';
   // one chip per folder, when there is more than one to choose from
   $('folders').replaceChildren(...(groups.length > 1 ? [{ dir: '', label: 'All', count: ex.files.length }, ...groups] : []).map((g) => {
-    const chip = el('button', { type: 'button', className: 'chip' }, g.label, el('i', { textContent: String(g.count) }));
+    const chip = el('button', { type: 'button', className: 'chip', testid: `sheets-folder-${slug(g.dir || 'all')}` }, g.label, el('i', { textContent: String(g.count) }));
     chip.title = g.dir || 'Every folder'; chip.setAttribute('aria-pressed', String(ex.dir === g.dir));
     chip.onclick = () => { ex.dir = g.dir; paintList(); }; return chip;
   }));
   if (!ex.files.length) { box.replaceChildren(el('p', { className: 'muted empty', textContent: 'No Excel files (.xlsx or .xlsm) in the folders you chose for this app. Add a folder on the Apps page.' })); return; }
   if (!shown.length) { box.replaceChildren(el('p', { className: 'muted empty', textContent: ex.q.trim() ? `No spreadsheet matches "${ex.q.trim()}".` : 'No spreadsheet in this folder.' })); return; }
   box.replaceChildren(...shown.map((f) => {
-    const b = el('button', { type: 'button', className: 'file' });
+    const b = el('button', { type: 'button', className: 'file', testid: `sheets-file-${slug(f.path)}` }); b.setAttribute('data-path', f.path);
     const ico = el('span', { className: 'ico' }); ico.innerHTML = ICON;
     const where = foldersOf([f])[0].label;
     b.append(ico, el('span', { className: 'txt' }, el('b', { textContent: cleanName(f) }), el('span', { className: 'muted', textContent: `${where} · ${ago(f.modified)} · ${sizeLabel(f.size)}` })));
@@ -65,7 +67,7 @@ function paintCharts(load) {
   const all = load.sheets.flatMap((s) => (s.charts ?? []).map((c) => ({ sheet: s.name, ...c })));
   $('charts').hidden = !all.length;
   $('chartsHead').textContent = `Charts (${all.length})`;
-  $('chartList').replaceChildren(...all.map((c) => { const card = el('figure', { className: 'chart' }), cap = el('figcaption', { className: 'muted', textContent: load.sheets.length > 1 ? c.sheet : '' }); card.innerHTML = chartSvg(c); card.append(cap); return card; }));
+  $('chartList').replaceChildren(...all.map((c) => { const card = el('figure', { className: 'chart', testid: `sheets-chart-${all.indexOf(c) + 1}`, label: c.title || `Chart ${all.indexOf(c) + 1}` }), cap = el('figcaption', { className: 'muted', textContent: load.sheets.length > 1 ? c.sheet : '' }); card.innerHTML = chartSvg(c); card.append(cap); return card; }));
 }
 
 async function render(load, highlights, activeName) {
@@ -177,7 +179,7 @@ function renderChanges() {
   const box = $('changes');
   if (!state.turns.length) { box.replaceChildren(el('p', { className: 'muted', textContent: 'No changes from the Copilot waiting for you. When it changes this file they appear here, highlighted in the sheet, and you keep or undo each one.' })); return; }
   box.replaceChildren(...state.turns.map((t) => {
-    const card = el('section', { className: 'turn' });
+    const card = el('section', { className: 'turn', testid: `sheets-change-${slug(t.id)}`, label: t.label || 'A change by the Copilot' });
     card.append(el('h3', { textContent: t.label || 'A change by the Copilot' }), el('p', { className: 'muted', textContent: `${new Date(t.at).toLocaleTimeString()} · ${t.cells.length + t.moreCells ? `${t.cells.length + t.moreCells} ${t.cells.length + t.moreCells === 1 ? 'cell' : 'cells'}` : 'no cell values (a chart or layout)'}` }));
     const ul = el('ul'); for (const c of t.cells.slice(0, 8)) ul.append(el('li', { textContent: `${c.sheet}!${c.ref}: ${c.before || '(empty)'} → ${c.after || '(empty)'}` }));
     if (t.cells.length > 8 || t.moreCells) ul.append(el('li', { className: 'muted', textContent: `and ${t.cells.length - 8 + t.moreCells} more` }));
@@ -190,7 +192,7 @@ function renderChanges() {
         if (/changed after/.test(text)) { msg.textContent = 'You changed the file after this, so undoing it would lose those edits.'; const b = el('button', { type: 'button', textContent: 'Undo anyway' }); b.onclick = () => act('sheet_undo', true); msg.append(' ', b); } else msg.textContent = text;
       } finally { state.busy = false; }
     };
-    const keep = el('button', { type: 'button', textContent: 'Keep' }), undo = el('button', { type: 'button', className: 'quiet', textContent: 'Undo' });
+    const keep = el('button', { type: 'button', textContent: 'Keep', testid: `sheets-keep-${slug(t.id)}`, label: `Keep: ${t.label || 'this change'}` }), undo = el('button', { type: 'button', className: 'quiet', textContent: 'Undo', testid: `sheets-undo-${slug(t.id)}`, label: `Undo: ${t.label || 'this change'}` });
     keep.onclick = () => act('sheet_keep'); undo.onclick = () => act('sheet_undo');
     card.append(ul, el('div', { className: 'row' }, keep, undo), msg); return card;
   }));

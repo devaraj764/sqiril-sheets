@@ -9,6 +9,7 @@ A spreadsheet editor app for [Sqiril Copilot](https://github.com/devaraj764/Sqir
 **Tools for the Copilot** (10; the first five are the ones it uses):
 
 - `sheet_read`: the cells, values and formulas of a sheet or a range (`Sheet!A1: shown value   = formula`)
+- `sheet_analyze`: analyse a sheet without changing it: a profile of each column, a total by group, the biggest rows, or how two columns move together
 - `sheet_apply`: set cells (numbers, text, formulas, or clear); the file is changed in place, patched so everything else in it stays byte for byte, and cells keep their look
 - `sheet_changes`: the Copilot's changes you have not kept or undone, with each cell's value before and after
 - `sheet_undo`, `sheet_keep`: undo or accept one change

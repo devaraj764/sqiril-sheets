@@ -105,3 +105,91 @@ test('bad requests say what is wrong and change nothing: another sheet, too many
   fs.writeFileSync(file('plain.txt'), 'x'); await assert.rejects(run('sheet_read', { path: file('plain.txt') }), /is not a Excel/);
   fs.writeFileSync(file('broken.xlsx'), 'not a zip'); await assert.rejects(run('sheet_read', { path: file('broken.xlsx') }), /could not be read as an Excel workbook/);
 });
+
+const SALES = '--- Sheet: Sales ---\nRegion,Rep,Units,Revenue\nNorth,Ann,10,100\nNorth,Bob,20,210\nSouth,Cy,5,48\nSouth,Di,15,160\nEast,Ed,30,310\nEast,Flo,,\nWest,Gus,12,9999\n';
+
+test('sheet_analyze profiles each column: how full it is, the numbers and the commonest text', async () => {
+  const f = fresh('an-profile.xlsx', SALES);
+  const r = await run('sheet_analyze', { path: f, op: 'profile' });
+  assert.match(r, /7 rows, 4 columns/);
+  assert.match(r, /A "Region": 7 filled, 0 blank\. Text: 4 different values; commonest "North" \(2\)/);
+  assert.match(r, /C "Units": 6 filled, 1 blank\. Numbers: min 5, .*max 30, mean 15\.3333, .*sum 92/);
+  assert.match(r, /D "Revenue".*1 unusual value \(9999\)/);
+});
+
+test('sheet_analyze groups by a column, with a share of the total, and accepts a letter or part of a heading', async () => {
+  const f = fresh('an-group.xlsx', SALES);
+  const r = await run('sheet_analyze', { path: f, op: 'group', by: 'Region', value: 'units' });
+  assert.match(r, /sum of "Units" by "Region" \(4 groups, total 92\)/);
+  assert.match(r, /East: 30 \(32\.6%\)/); assert.match(r, /North: 30 /);
+  const avg = await run('sheet_analyze', { path: f, op: 'group', by: 'A', value: 'C', agg: 'avg' });
+  assert.match(avg, /North: 15 /);
+  const cnt = await run('sheet_analyze', { path: f, op: 'group', by: 'Region', agg: 'count' });
+  assert.match(cnt, /count of rows by "Region" \(4 groups, total 7\)/);
+});
+
+test('sheet_analyze finds the biggest rows, how two columns relate, and works on a range', async () => {
+  const f = fresh('an-top.xlsx', SALES);
+  const top = await run('sheet_analyze', { path: f, op: 'top', by: 'Units', n: 2 });
+  assert.match(top, /Biggest 2 by "Units":\nRegion=East, Rep=Ed, Units=30, Revenue=310\nRegion=North, Rep=Bob, Units=20/);
+  const small = await run('sheet_analyze', { path: f, op: 'top', by: 'Units', n: 1, smallest: true });
+  assert.match(small, /Rep=Cy/);
+  const r = await run('sheet_analyze', { path: f, op: 'correlate', by: 'Units', value: 'Revenue', range: 'A1:D6' });
+  assert.match(r, /over 5 rows: correlation 0\.99/); assert.match(r, /strong positive/);
+  const noHead = await run('sheet_analyze', { path: f, op: 'profile', range: 'C2:C6', header: false });
+  assert.match(noHead, /5 rows, 1 columns/); assert.match(noHead, /C "Column C"/);
+});
+
+test('sheet_analyze names the problem when a column, sheet, range or op is wrong, and changes nothing', async () => {
+  const f = fresh('an-err.xlsx', SALES), before = fs.readFileSync(f);
+  await assert.rejects(run('sheet_analyze', { path: f, op: 'group', by: 'Nope', value: 'Units' }), /No group-by column called "Nope"\. The columns are: Region \(A\), Rep \(B\), Units \(C\), Revenue \(D\)/);
+  await assert.rejects(run('sheet_analyze', { path: f, op: 'group', by: 'Region', value: 'Units', agg: 'mode' }), /agg is one of/);
+  await assert.rejects(run('sheet_analyze', { path: f, op: 'profile', sheet: 'Missing' }), /No sheet called "Missing"/);
+  await assert.rejects(run('sheet_analyze', { path: f, op: 'profile', range: 'A1-D5' }), /not a range like A1:D20/);
+  await assert.rejects(run('sheet_analyze', { path: f, op: 'profile', range: 'H50:J60' }), /nothing in H50:J60/);
+  await assert.rejects(run('sheet_analyze', { path: f, op: 'spin' }), /op is one of/);
+  assert.deepEqual(fs.readFileSync(f), before);
+});
+
+const formulas = async (name, csv, edits) => {
+  const f = fresh(name, csv);
+  await run('sheet_apply', { path: f, edits: edits.map(([ref, value]) => ({ sheet: 'Sheet1', ref, value })) });
+  const w = await json('sheet_load', { path: f }), cells = {};
+  for (const [ri, , row] of w.sheets[0].rows) for (const c of row) cells[`${String.fromCharCode(65 + c[0])}${ri + 1}`] = c;
+  return cells;
+};
+const NUMS = '--- Sheet: Sheet1 ---\nRegion,Units\nNorth,10\nSouth,20\nNorth,30\nEast,\n';
+
+test('a formula typed by the Copilot shows its result at once, and keeps the formula', async () => {
+  const c = await formulas('calc1.xlsx', NUMS, [['D1', '=SUM(B2:B5)'], ['D2', '=AVERAGE(B2:B5)'], ['D3', '=B2*2+B3/4'], ['D4', '=MAX(B2:B5)-MIN(B2:B5)'], ['D5', '=COUNT(B2:B5)'], ['D6', '=ROUND(10/3,2)'], ['D7', '=B3^2']]);
+  assert.equal(c.D1[1], '60'); assert.equal(c.D1[4], 'SUM(B2:B5)'); assert.equal(c.D1[3], 1);
+  assert.equal(c.D2[1], '20'); assert.equal(c.D3[1], '25'); assert.equal(c.D4[1], '20'); assert.equal(c.D5[1], '3'); assert.equal(c.D6[1], '3.33'); assert.equal(c.D7[1], '400');
+});
+
+test('the calculator handles text, conditions, SUMIF/COUNTIF, formulas that use other formulas, and other sheets', async () => {
+  const c = await formulas('calc2.xlsx', NUMS, [['D1', '=SUMIF(A2:A5,"North",B2:B5)'], ['D2', '=COUNTIF(B2:B5,">15")'], ['D3', '=IF(D1>30,"big","small")'], ['D4', '=A2&" "&B2'], ['D5', '=D1+D2'], ['D6', '=IFERROR(1/0,"none")'], ['D7', '=UPPER(LEFT(A3,3))'], ['D8', '=SUMIF(A2:A5,"<>North",B2:B5)'], ['D9', '=-2^2'], ['D10', '=50%*B3']]);
+  assert.equal(c.D1[1], '40'); assert.equal(c.D2[1], '2'); assert.equal(c.D3[1], 'big'); assert.equal(c.D4[1], 'North 10');
+  assert.equal(c.D5[1], '42'); assert.equal(c.D6[1], 'none'); assert.equal(c.D7[1], 'SOU'); assert.equal(c.D8[1], '20'); assert.equal(c.D9[1], '4'); assert.equal(c.D10[1], '10');
+});
+
+test('a formula that cannot be worked out says so instead of showing a wrong number', async () => {
+  const c = await formulas('calc3.xlsx', NUMS, [['D1', '=1/0'], ['D2', '=NOSUCH(1)'], ['D3', '=A2+1'], ['D4', '=D4+1'], ['D5', '=Other!A1'], ['D6', '=B2+']]);
+  assert.equal(c.D1[1], '#DIV/0!'); assert.equal(c.D2[1], '#NAME?'); assert.equal(c.D3[1], '#VALUE!'); assert.equal(c.D4[1], '#REF!'); assert.equal(c.D5[1], '#REF!'); assert.equal(c.D6[1], '#NAME?');
+});
+
+test('a value Excel already saved is shown as it was, never recalculated', async () => {
+  const { zip } = await import('../src/office/office.js'), { workbook } = await import('../src/office/xlsx-view.js');
+  const base = fs.readFileSync(fresh('calc4.xlsx', NUMS));
+  const { unzip } = await import('../src/office/extract.js'), z = unzip(base, () => true);
+  const sheet = z['xl/worksheets/sheet1.xml'].toString('utf8').replace('</row></sheetData>', '</row><row r="9"><c r="A9"><f>1+1</f><v>99</v></c></row></sheetData>');
+  const buf = zip(Object.entries({ ...z, 'xl/worksheets/sheet1.xml': Buffer.from(sheet) }).map(([name, data]) => ({ name, data })));
+  const w = workbook(buf), cell = w.sheets[0].rows.find((r) => r[0] === 8)[2][0];
+  assert.equal(cell[1], '99'); assert.equal(cell[7], false);
+});
+
+test('sheet_analyze sees the calculated value of a formula the Copilot just wrote', async () => {
+  const f = fresh('calc5.xlsx', NUMS);
+  await run('sheet_apply', { path: f, edits: [{ sheet: 'Sheet1', ref: 'B5', value: '=B2+B3+B4' }] });
+  assert.match(await run('sheet_analyze', { path: f, op: 'profile' }), /B "Units": 4 filled, 0 blank\. Numbers: .*sum 120/);
+  assert.match(await run('sheet_read', { path: f, range: 'B5' }), /Sheet1!B5: 60 {3}= B2\+B3\+B4/);
+});

@@ -5,6 +5,7 @@
 // Formulas are not calculated: the value Excel saved is shown, and the formula is kept for the formula bar. Best effort, never throws
 // out of `workbook` (it returns null when the file is not readable).
 import { unzip } from './extract.js';
+import { calculate } from './calc.js';
 
 const MAX_ROWS = 2000, MAX_COLS = 80, MAX_CELLS = 25000, MAX_SHEETS = 30;
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -228,9 +229,9 @@ function readSheet(xml, name, shared, xfs, d1904, budget) {
       const styled = !!xf.look && Object.keys(xf.look).some((x) => x === 'bg' || /^b[tblr]$/.test(x)); // an empty cell is kept only when it has a fill or a border
       if (!text && !styled && !f) continue; // a formula Excel has not calculated yet still has to be shown (and edited)
       if (budget.left-- <= 0) { cut = true; break; }
-      // [column, shown text, style, kind (1 number, 2 boolean or error), formula or '', raw value, number format]: the last two are added in this copy (the editor needs them).
+      // [column, shown text, style, kind (1 number, 2 boolean or error), formula or '', raw value, number format, formula not calculated yet]: the last three are added in this copy (the editor needs them).
       const raw = t === 's' || t === 'inlineStr' || t === 'str' ? text : t === 'b' ? v === '1' : t === 'e' ? text : (v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : text);
-      cells.push([ci, text, xf.style, k, f ? decode(f).slice(0, 300) : '', raw, xf.code]);
+      cells.push([ci, text, xf.style, k, f ? decode(f).slice(0, 300) : '', raw, xf.code, !!f && v === undefined]);
       maxC = Math.max(maxC, ci);
     }
     if (cells.length || ht) { rows.push([ri, ht ? Math.round(ht * 1.333) : 0, cells]); maxR = Math.max(maxR, ri); }
@@ -270,5 +271,6 @@ export function workbook(buf) {
     const xml = z[path]?.toString('utf8');
     if (xml) sheets.push({ ...readSheet(xml, decode(attr(s.attrs, 'name') ?? `Sheet${sheets.length + 1}`), shared, xfs, d1904, budget), file: path });
   }
+  if (sheets.length) calculate(sheets, (n, code) => formatNumber(n, code, d1904)); // fill in the formulas Excel never calculated (just typed ones)
   return sheets.length ? { styles, sheets } : null;
 }

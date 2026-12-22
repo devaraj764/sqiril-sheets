@@ -46,6 +46,11 @@
       "changes": false
     },
     {
+      "name": "sheet_analyze",
+      "does": "Analyse the data in a sheet without changing it: a profile of every column, totals by group, the biggest rows, or how two columns move together",
+      "changes": false
+    },
+    {
       "name": "sheet_apply",
       "does": "Change cells in an Excel file in place; the change can be undone",
       "changes": true

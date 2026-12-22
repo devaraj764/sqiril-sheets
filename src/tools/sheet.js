@@ -6,6 +6,7 @@ import path from 'node:path';
 import { allowed, changes, input, kb, resolveInside } from '../sdk/index.js';
 import { setCells, setLayout } from '../office/office.js';
 import { workbook } from '../office/xlsx-view.js';
+import * as analyze from '../office/analyze.js';
 
 const XLSX = /\.(xlsx|xlsm)$/i;
 const SKIP = new Set(['node_modules', '.git', 'Sqiril undo', 'Deleted by Sqiril']);
@@ -115,6 +116,30 @@ export default [
       let out = lines.join('\n') || 'No filled cells there.';
       if (picked.some((s) => s.cut)) out += '\n[cut: a sheet is larger than this tool reads]';
       return out.length > READ_MAX ? `${out.slice(0, READ_MAX)}\n[cut: more than ${READ_MAX} characters. Ask for a smaller range.]` : out;
+    },
+  },
+  {
+    name: 'sheet_analyze', readOnly: true,
+    description: 'Analyse the data in a sheet of an Excel file without changing it, and get the answer as text. op "profile": for every column, how full it is, then min, quartiles, mean, spread, sum and unusual values (numbers) or the commonest values (text). op "group": a total or other aggregate of one column for each value of another (give by, value, and agg = sum, avg, count, min, max or median). op "top": the biggest (or smallest) rows by one column (give by, and n). op "correlate": how two number columns move together (give by and value). Columns are named by their heading or letter. The first row of the range is the heading row unless header is false. Uses the values Excel saved: a formula Excel never calculated counts as not calculated. To keep a result, write it into the sheet with sheet_apply.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: prop, op: { type: 'string', enum: ['profile', 'group', 'top', 'correlate'] }, sheet: { type: 'string', description: 'The sheet\'s name. Default: the first sheet.' },
+        range: { type: 'string', description: 'Only these cells, like "A1:F500". Default: everything filled.' }, header: { type: 'boolean', description: 'Whether the first row is the heading row. Default true.' },
+        by: { type: 'string', description: 'group: the column to group by. top: the column to rank by. correlate: the first column.' }, value: { type: 'string', description: 'group: the column to add up. correlate: the second column.' },
+        agg: { type: 'string', description: 'group: sum (default), avg, count, min, max or median.' }, n: { type: 'integer', description: 'top: how many rows (default 10). group: how many groups to show (default 25).' }, smallest: { type: 'boolean', description: 'top: the smallest instead of the biggest.' },
+      },
+      required: ['path', 'op'],
+    },
+    run: async ({ path: p, op, sheet, range, header, by, value, agg, n, smallest }) => {
+      const { wb } = open(p);
+      const s = sheet ? wb.sheets.find((x) => x.name.toLowerCase() === String(sheet).toLowerCase()) : wb.sheets[0];
+      if (!s) throw new Error(`No sheet called ${JSON.stringify(sheet)}. The sheets are: ${wb.sheets.map((x) => x.name).join(', ')}.`);
+      const t = analyze.table(s, range, header !== false);
+      const k = Number.isInteger(n) && n > 0 ? Math.min(n, 200) : undefined;
+      const body = op === 'profile' ? analyze.profile(t) : op === 'group' ? analyze.group(t, by, value, agg, k ?? 25) : op === 'top' ? analyze.top(t, by, k ?? 10, smallest === true) : op === 'correlate' ? analyze.correlate(t, by, value) : null;
+      if (body === null) throw new Error('op is one of: profile, group, top, correlate.');
+      return `${s.name}${range ? `!${range}` : ''}${s.cut ? ' [cut: the sheet is larger than this tool reads]' : ''}\n${body}`;
     },
   },
   {
